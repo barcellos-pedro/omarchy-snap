@@ -7,8 +7,8 @@ import "Layouts.js" as Layouts
 BarWidget {
   id: root
   moduleName: "io.github.barcellos-pedro.snap"
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
+  implicitWidth: root.vertical ? root.barSize : button.implicitWidth
+  implicitHeight: root.vertical ? Math.max(root.barSize, button.implicitHeight) : root.barSize
 
   property bool popupOpen: false
   property string activeTab: "groups" // "groups" | "settings"
@@ -46,7 +46,9 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.groupCount > 0 ? ("󰕰 " + Commons.I18n.formatNumber(root.groupCount)) : "󰕰"
+    text: !root.vertical && root.groupCount > 0
+      ? ("󰕰 " + Commons.I18n.formatNumber(root.groupCount))
+      : "󰕰"
     active: root.popupOpen
     tooltipText: root.groupCount > 0
       ? strings.tn("widget.tooltip.groups", root.groupCount).arg(Commons.I18n.formatNumber(root.groupCount))
