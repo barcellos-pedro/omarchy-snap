@@ -1,0 +1,194 @@
+# Omarchy Snap
+
+A Windows Snap–inspired window arrangement plugin for **Omarchy 4.5 / 4.6+** (`omarchy-shell` / Quickshell + Hyprland).
+
+![Omarchy Snap Layouts Flyout](preview.jpg)
+
+## Features
+
+- **Snap Layouts Flyout (`Super + Z`)** — Keyboard- and mouse-driven layout picker with monitor-adaptive presets:
+  - **Standard (16:9 / 16:10):** 50/50 Split, 70/30 Split, 1 Left + 2 Right, 2×2 Grid, 3 Columns, and 25/50/25 Center Focus.
+  - **Ultrawide (≥21:9):** Adds Focus + 2 Right and 4 Columns.
+- **Directional Keyboard Snapping (`Super + Alt + Arrows`)** — Snap to halves, cycle into quarters, maximize to usable area, or restore (`Super + Alt + Backspace`).
+- **Snap Assist** — After placing a window in a multi-zone layout, automatically prompts you to fill the remaining unoccupied zones with your open windows.
+- **Snap Groups** — Automatically groups 2+ windows snapped into the same layout so you can re-focus, re-tile, or ungroup them from the Omarchy bar with one click.
+- **Top-Edge Snap Bar** — A subtle top-center trigger pill that expands on hover into a compact layout picker strip.
+- **Bar, Dock, Titlebar & HiDPI Aware** — Respects `monitor.reserved` bar insets, fractional scaling, rotated monitors, Omarchy `hyprbars` titlebars on floating workspaces, and the Omarchy dock when set to `"always"`.
+- **Native Omarchy Integration** — Follows your live Omarchy theme, animations (`omarchy toggle animations`), corner radius, and language catalog, with zero extra Quickshell processes.
+
+### Screenshots
+
+| Top-Edge Snap Bar | Bar Widget — Snap Groups | Bar Widget — Settings |
+|---|---|---|
+| ![Snap Bar](assets/snap-bar.png) | ![Snap Groups](assets/popup-groups.png) | ![Settings](assets/popup-settings.png) |
+
+---
+
+## Dependencies
+
+- **Omarchy 4.5 / 4.6+** (`omarchy-shell` / Quickshell)
+- **Hyprland** with Omarchy's Lua dispatcher environment (`hyprctl eval`, `hl.dsp.window.*`)
+- **Nerd Font** (installed by default in Omarchy) for the bar icon glyph
+
+---
+
+## Installation
+
+### 1. Install and enable the plugin
+
+```bash
+omarchy plugin add https://github.com/barcellos-pedro/omarchy-snap --enable
+```
+
+If you want to place the bar widget in a specific section (default is `right`):
+
+```bash
+omarchy bar put io.github.barcellos-pedro.snap --section right
+```
+
+### 2. Add Hyprland keybindings
+
+> [!NOTE]
+> Omarchy plugins do not modify Hyprland keybindings automatically. Adding the bindings below to `~/.config/hypr/bindings.lua` enables keyboard snapping (`Super + Z` flyout and directional shortcuts). Without them, you can still trigger layouts from the **Bar Widget** or **Top-Edge Snap Bar**.
+
+#### Recommended (conflict-free with Omarchy defaults)
+
+These bindings avoid Omarchy's default `SUPER + Arrows` (focus) and `SUPER + SHIFT + Arrows` (swap):
+
+```lua
+-- Omarchy Snap (io.github.barcellos-pedro.snap)
+o.bind("SUPER + Z", "Snap layout picker", "omarchy-shell shell toggle io.github.barcellos-pedro.snap")
+o.bind("SUPER + ALT + LEFT", "Snap window left", "omarchy-shell io.github.barcellos-pedro.snap snapDirection left")
+o.bind("SUPER + ALT + RIGHT", "Snap window right", "omarchy-shell io.github.barcellos-pedro.snap snapDirection right")
+o.bind("SUPER + ALT + UP", "Snap window up", "omarchy-shell io.github.barcellos-pedro.snap snapDirection up")
+o.bind("SUPER + ALT + DOWN", "Snap window down", "omarchy-shell io.github.barcellos-pedro.snap snapDirection down")
+o.bind("SUPER + ALT + BACKSPACE", "Unsnap window", "omarchy-shell io.github.barcellos-pedro.snap unsnap")
+```
+
+#### Alternative & optional keybinding ideas
+
+- **Vim-style directional snapping (`H / J / K / L`):**
+  ```lua
+  o.bind("SUPER + ALT + H", "Snap window left", "omarchy-shell io.github.barcellos-pedro.snap snapDirection left")
+  o.bind("SUPER + ALT + L", "Snap window right", "omarchy-shell io.github.barcellos-pedro.snap snapDirection right")
+  o.bind("SUPER + ALT + K", "Snap window up", "omarchy-shell io.github.barcellos-pedro.snap snapDirection up")
+  o.bind("SUPER + ALT + J", "Snap window down", "omarchy-shell io.github.barcellos-pedro.snap snapDirection down")
+  ```
+- **Direct layout zone shortcuts** (jump straight into a favorite zone without opening the flyout):
+  ```lua
+  -- Snap active window into the 50% center column of 25/50/25 Focus
+  o.bind("SUPER + ALT + C", "Snap center focus", "omarchy-shell io.github.barcellos-pedro.snap applyZone center-focus 1")
+  -- Snap active window into the 70% main column of 70/30 Split
+  o.bind("SUPER + ALT + M", "Snap main 70%", "omarchy-shell io.github.barcellos-pedro.snap applyZone split-70-30 0")
+  ```
+- **Windows-style `SUPER + Arrows`** (replaces Omarchy's default directional focus bindings — unbind them first):
+  ```lua
+  hl.unbind("SUPER + LEFT")
+  hl.unbind("SUPER + RIGHT")
+  hl.unbind("SUPER + UP")
+  hl.unbind("SUPER + DOWN")
+  o.bind("SUPER + LEFT", "Snap window left", "omarchy-shell io.github.barcellos-pedro.snap snapDirection left")
+  o.bind("SUPER + RIGHT", "Snap window right", "omarchy-shell io.github.barcellos-pedro.snap snapDirection right")
+  o.bind("SUPER + UP", "Snap window up", "omarchy-shell io.github.barcellos-pedro.snap snapDirection up")
+  o.bind("SUPER + DOWN", "Snap window down", "omarchy-shell io.github.barcellos-pedro.snap snapDirection down")
+  ```
+
+After editing `~/.config/hypr/bindings.lua`, reload Hyprland:
+
+```bash
+hyprctl reload
+```
+
+---
+
+## Usage
+
+| Shortcut / Action | Behavior |
+|---|---|
+| `Super + Z` | Toggle the **Snap Layouts** flyout (`Arrows` / `1–6` to choose, `Enter` to snap, `Esc` to close) |
+| `Super + Alt + Left / Right` | Snap active window to left or right half |
+| `Super + Alt + Up / Down` | Cycle snapped half into top/bottom quarter, maximize to usable area, or unsnap |
+| `Super + Alt + Backspace` | Unsnap active window and restore its previous tiled or floating geometry |
+| **Top-center screen edge** | Hover the subtle top pill (`![pill](assets/snap-bar-pill.png)`) to reveal the compact **Snap Bar** |
+| **Bar widget (left-click)** | Open **Snap Groups** & **Settings** popup card |
+| **Bar widget (right-click)** | Toggle the **Snap Layouts** flyout directly |
+
+Settings (Snap Assist, Snap Bar, Snap Groups, and Hyprland vs. Custom gap size) are persisted in `~/.local/state/omarchy/io.github.barcellos-pedro.snap.json`.
+
+---
+
+## Architecture
+
+Everything runs inside Omarchy's single long-lived `omarchy-shell` (Quickshell) process as one multi-kind plugin (`service`, `overlay`, `bar-widget`) — no background daemons or extra Quickshell instances.
+
+```mermaid
+flowchart LR
+    subgraph Input["Triggers & Events"]
+        KB["Hyprland Keybinds<br/>(~/.config/hypr/bindings.lua)"]
+        EV["Hyprland Socket2<br/>(Hyprland.rawEvent)"]
+        USER["Mouse / Keyboard<br/>(Bar & Top Edge)"]
+    end
+
+    subgraph Plugin["io.github.barcellos-pedro.snap (inside omarchy-shell)"]
+        SVC["Service.qml<br/>ShellIpc · Snap Groups · Pre-Snap State · Settings"]
+        LAY["Layouts.js<br/>Monitor Presets · Bar/Dock/Titlebar Insets"]
+        BR["HyprlandBridge.js<br/>Validated Atomic Lua Builder"]
+
+        subgraph UI["QML Views (sharing LayoutPreview.qml)"]
+            OV["SnapOverlay.qml<br/>Super+Z Flyout & Snap Assist"]
+            BW["BarWidget.qml<br/>Groups & Settings PopupCard"]
+            SB["SnapBar.qml<br/>Top-Edge Hover Strip"]
+        end
+    end
+
+    HYPR["Hyprland Compositor<br/>(hyprctl eval · hl.dsp.window.*)"]
+
+    KB -->|"omarchy-shell IPC"| SVC
+    KB -->|"shell toggle"| OV
+    EV -->|"closewindow / movewindow / workspace"| SVC
+    USER --> BW
+    USER --> SB
+
+    OV <-->|"shell.serviceFor()"| SVC
+    BW <-->|"bar.shell.serviceFor()"| SVC
+    SB --> SVC
+
+    SVC --> LAY
+    SVC --> BR
+    BR -->|"atomic float / resize / move / focus"| HYPR
+    HYPR -.->|"hyprctl -j monitors, clients, layers"| SVC
+```
+
+| File | Role |
+|---|---|
+| `manifest.json` | Declares `service`, `overlay`, and `bar-widget` entry points (`keepLoaded: true`) |
+| `Service.qml` | Long-lived state hub: `ShellIpc`, Snap Groups, pre-snap restore bounds, Hyprland event listeners, and settings persistence |
+| `Layouts.js` | Pure geometry math: monitor-adaptive presets, HiDPI scale, rotation, `reserved` bar insets, `hyprbars` titlebar offset, and dock clearance |
+| `HyprlandBridge.js` | Strict address validation, text sanitization, and atomic `hyprctl eval` Lua command generation |
+| `SnapOverlay.qml` | Fullscreen `OverlayWindow` powering both the `Super + Z` Snap Flyout and Snap Assist zone picker |
+| `BarWidget.qml` | Bar button + `PopupCard` for managing Snap Groups and toggling settings |
+| `SnapBar.qml` | Top-center hover strip for quick mouse-driven layout picking |
+| `LayoutPreview.qml` | Reusable miniature layout renderer shared across Flyout, Snap Bar, and Group cards |
+
+---
+
+## Removal
+
+1. Remove the plugin from Omarchy:
+
+```bash
+omarchy plugin remove io.github.barcellos-pedro.snap
+```
+
+2. Remove the `-- Omarchy Snap` bindings block from `~/.config/hypr/bindings.lua` and run `hyprctl reload`.
+3. *(Optional)* Delete saved settings:
+
+```bash
+rm -f ~/.local/state/omarchy/io.github.barcellos-pedro.snap.json
+```
+
+---
+
+## License
+
+[MIT](LICENSE) © 2026 Pedro Barcellos

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.barcellos-pedro.snap",
+  "name": "Omarchy Snap",
+  "version": "1.0.0",
+  "author": "Pedro Barcellos",
+  "license": "MIT",
+  "description": "Windows Snap-inspired window arrangement, Snap Assist, Snap Groups, and Snap Bar",
+  "kinds": [
+    "service",
+    "overlay",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml",
+    "overlay": "SnapOverlay.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Snap",
+    "description": "Manage active Snap Groups, layouts, and Snap settings",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
