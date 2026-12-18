@@ -60,8 +60,11 @@ Item {
   property var dragPreview: null
   readonly property string _watcherInstanceId: "snap_" + Date.now() + "_" + Math.floor(Math.random() * 100000)
 
-  // Queued action to run after the next Hyprland snapshot completes
-  property var _pendingCallback: null
+  // Queued callbacks to run after the next Hyprland snapshot completes
+  property var _pendingCallbacks: []
+  readonly property int _maxPendingCallbacks: 16
+  property bool _snapshotTimedOut: false
+  property bool _snapshotStreamDone: false
 
   readonly property string settingsPath: {
     var home = Quickshell.env("HOME") || ""
@@ -285,14 +288,39 @@ Item {
 
   // ------------------------------------------------- Atomic State Snapshot
 
+  Timer {
+    id: snapshotTimeout
+    interval: 3000
+    repeat: false
+    onTriggered: {
+      if (snapshotProc.running) {
+        console.warn("io.github.barcellos-pedro.snap: snapshot subprocess timed out; aborting")
+        root._snapshotTimedOut = true
+        root._pendingCallbacks = []
+        snapshotProc.running = false
+      }
+    }
+  }
+
   Process {
     id: snapshotProc
     command: [
       "sh", "-c",
-      "printf '{\"monitors\":%s,\"clients\":%s,\"active\":%s,\"layers\":%s,\"shellConfig\":%s}' \"$(hyprctl -j monitors 2>/dev/null || echo '[]')\" \"$(hyprctl -j clients 2>/dev/null || echo '[]')\" \"$(hyprctl -j activewindow 2>/dev/null || echo '{}')\" \"$(hyprctl -j layers 2>/dev/null || echo '{}')\" \"$(cat \"${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.json\" 2>/dev/null || echo '{}')\""
+      "printf '{\"monitors\":%s,\"clients\":%s,\"active\":%s,\"layers\":%s,\"shellConfig\":%s}' \"$(timeout 2 hyprctl -j monitors 2>/dev/null || echo '[]')\" \"$(timeout 2 hyprctl -j clients 2>/dev/null || echo '[]')\" \"$(timeout 2 hyprctl -j activewindow 2>/dev/null || echo '{}')\" \"$(timeout 2 hyprctl -j layers 2>/dev/null || echo '{}')\" \"$(cat \"${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.json\" 2>/dev/null || echo '{}')\""
     ]
+    onExited: {
+      snapshotTimeout.stop()
+      if (root._snapshotStreamDone && !root._snapshotTimedOut && root._pendingCallbacks.length > 0 && !snapshotProc.running) {
+        root._snapshotStreamDone = false
+        snapshotTimeout.restart()
+        snapshotProc.running = true
+      }
+    }
     stdout: StdioCollector {
       onStreamFinished: {
+        snapshotTimeout.stop()
+        root._snapshotStreamDone = true
+        if (root._snapshotTimedOut) return
         try {
           var data = JSON.parse(String(this.text || "{}"))
           if (Array.isArray(data.monitors)) root.monitors = data.monitors
@@ -313,21 +341,32 @@ Item {
           console.warn("io.github.barcellos-pedro.snap: snapshot parse error:", e)
         }
         root.snapshotUpdated()
-        var cb = root._pendingCallback
-        root._pendingCallback = null
-        if (typeof cb === "function") cb()
+        var callbacks = root._pendingCallbacks
+        root._pendingCallbacks = []
+        for (var i = 0; i < callbacks.length; i++) {
+          try {
+            callbacks[i]()
+          } catch (e) {
+            console.warn("io.github.barcellos-pedro.snap: snapshot callback error:", e)
+          }
+        }
       }
     }
   }
 
   function refreshSnapshot(callback) {
     if (typeof callback === "function") {
-      var prev = root._pendingCallback
-      root._pendingCallback = prev
-        ? function() { prev(); callback() }
-        : callback
+      var next = root._pendingCallbacks.slice()
+      if (next.length >= root._maxPendingCallbacks) {
+        next.shift()
+      }
+      next.push(callback)
+      root._pendingCallbacks = next
     }
     if (!snapshotProc.running) {
+      root._snapshotTimedOut = false
+      root._snapshotStreamDone = false
+      snapshotTimeout.restart()
       snapshotProc.running = true
     }
   }
@@ -810,6 +849,8 @@ Item {
   }
 
   Component.onDestruction: {
+    snapshotTimeout.stop()
+    root._pendingCallbacks = []
     uninstallDragWatcher()
   }
 }
