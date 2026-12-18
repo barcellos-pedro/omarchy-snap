@@ -305,8 +305,9 @@ Item {
   Process {
     id: snapshotProc
     command: [
+      "timeout", "-k", "1", "3",
       "sh", "-c",
-      "printf '{\"monitors\":%s,\"clients\":%s,\"active\":%s,\"layers\":%s,\"shellConfig\":%s}' \"$(timeout 2 hyprctl -j monitors 2>/dev/null || echo '[]')\" \"$(timeout 2 hyprctl -j clients 2>/dev/null || echo '[]')\" \"$(timeout 2 hyprctl -j activewindow 2>/dev/null || echo '{}')\" \"$(timeout 2 hyprctl -j layers 2>/dev/null || echo '{}')\" \"$(cat \"${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.json\" 2>/dev/null || echo '{}')\""
+      "LC_ALL=C; cfg=\"${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.json\"; sc='{}'; if [ -f \"$cfg\" ]; then if raw=$(timeout -k 1 1 head -c 65537 \"$cfg\" 2>/dev/null); then if [ -n \"$raw\" ] && [ \"${#raw}\" -le 65536 ]; then sc=$raw; fi; fi; fi; printf '{\"monitors\":%s,\"clients\":%s,\"active\":%s,\"layers\":%s,\"shellConfig\":%s}' \"$(timeout -k 1 2 hyprctl -j monitors 2>/dev/null || echo '[]')\" \"$(timeout -k 1 2 hyprctl -j clients 2>/dev/null || echo '[]')\" \"$(timeout -k 1 2 hyprctl -j activewindow 2>/dev/null || echo '{}')\" \"$(timeout -k 1 2 hyprctl -j layers 2>/dev/null || echo '{}')\" \"$sc\""
     ]
     onExited: {
       snapshotTimeout.stop()
