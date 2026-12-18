@@ -395,6 +395,37 @@ BarWidget {
         width: parent.width
         spacing: Style.space(10)
 
+        // Drag to Edge toggle
+        Row {
+          width: parent.width
+          spacing: Style.space(8)
+
+          Column {
+            width: parent.width - Style.space(52)
+            spacing: Style.space(2)
+
+            PlainText {
+              text: strings.t("settings.dragToSnap")
+              color: Commons.Color.popups.text
+              font.pixelSize: Style.font.body
+              font.bold: true
+            }
+            PlainText {
+              width: parent.width
+              text: strings.t("settings.dragToSnapDesc")
+              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.6)
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+          }
+
+          ToggleSwitch {
+            anchors.verticalCenter: parent.verticalCenter
+            checked: root.snapService ? root.snapService.dragToSnapEnabled : true
+            onToggled: if (root.snapService) root.snapService.setSetting("dragToSnapEnabled", !root.snapService.dragToSnapEnabled)
+          }
+        }
+
         // Snap Assist toggle
         Row {
           width: parent.width

@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
@@ -28,6 +29,24 @@ Item {
   readonly property var assistSession: snapService ? snapService.assistSession : null
   readonly property var assistCandidates: assistSession && Array.isArray(assistSession.candidates) ? assistSession.candidates : []
   readonly property bool hasActiveWindow: !!(snapService && snapService.activeWindow && snapService.activeWindow.address)
+
+  // Map normalized hex window address -> Wayland Toplevel handle for ScreencopyView
+  readonly property var toplevelMap: {
+    var map = ({})
+    var list = Hyprland.toplevels ? Hyprland.toplevels.values : []
+    for (var i = 0; i < list.length; i++) {
+      var tl = list[i]
+      if (!tl || !tl.address || !tl.wayland) continue
+      var key = String(tl.address).replace(/^0x/i, "").toLowerCase()
+      if (key) map[key] = tl.wayland
+    }
+    return map
+  }
+
+  function waylandToplevelForAddress(addr) {
+    var key = String(addr || "").replace(/^0x/i, "").toLowerCase()
+    return key && toplevelMap[key] ? toplevelMap[key] : null
+  }
 
   readonly property color bg: Commons.Color.menu.background
   readonly property color fg: Commons.Color.menu.text
@@ -60,6 +79,7 @@ Item {
       }
     } else {
       root.selectedCandidateIndex = 0
+      Hyprland.refreshToplevels()
     }
 
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
@@ -149,10 +169,10 @@ Item {
     shownLayer: WlrLayer.Overlay
     shownKeyboardFocus: WlrKeyboardFocus.Exclusive
 
-    // Scrim click dismisses
+    // Scrim click dismisses (keep assist scrim very light so the snapped window stays clear)
     Rectangle {
       anchors.fill: parent
-      color: root.mode === "assist" ? Qt.rgba(root.scrimColor.r, root.scrimColor.g, root.scrimColor.b, 0.35) : root.scrimColor
+      color: root.mode === "assist" ? Qt.rgba(root.scrimColor.r, root.scrimColor.g, root.scrimColor.b, 0.12) : root.scrimColor
 
       MouseArea {
         anchors.fill: parent
@@ -211,22 +231,35 @@ Item {
             return
           }
         } else {
-          // Snap Assist keyboard navigation
+          // Snap Assist 2D thumbnail grid keyboard navigation
           var count = root.assistCandidates.length
           if (count === 0) return
-          if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+          var gridCols = Math.max(1, assistGrid.columns)
+          if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
             event.accepted = true
             root.applySelectedAssistCandidate(root.selectedCandidateIndex)
             return
           }
-          if (event.key === Qt.Key_Up || rk === Qt.Key_Left) {
+          if (rk === Qt.Key_Left) {
             event.accepted = true
             root.selectedCandidateIndex = (root.selectedCandidateIndex - 1 + count) % count
             return
           }
-          if (event.key === Qt.Key_Down || rk === Qt.Key_Right) {
+          if (rk === Qt.Key_Right) {
             event.accepted = true
             root.selectedCandidateIndex = (root.selectedCandidateIndex + 1) % count
+            return
+          }
+          if (event.key === Qt.Key_Up) {
+            event.accepted = true
+            var upIdx = root.selectedCandidateIndex - gridCols
+            root.selectedCandidateIndex = upIdx >= 0 ? upIdx : root.selectedCandidateIndex
+            return
+          }
+          if (event.key === Qt.Key_Down) {
+            event.accepted = true
+            var downIdx = root.selectedCandidateIndex + gridCols
+            root.selectedCandidateIndex = downIdx < count ? downIdx : root.selectedCandidateIndex
             return
           }
         }
@@ -357,34 +390,38 @@ Item {
         }
       }
 
-      // ===================================================== SNAP ASSIST CARD
+      // ===================================================== SNAP ASSIST ZONE
       Rectangle {
         id: assistCard
         visible: root.mode === "assist" && !!root.assistSession
         readonly property var zRect: root.assistSession ? root.assistSession.zoneRect : null
 
-        x: zRect ? Math.max(Style.space(12), Math.min(parent.width - width - Style.space(12), zRect.localX + Math.round((zRect.localWidth - width) / 2))) : Math.round((parent.width - width) / 2)
-        y: zRect ? Math.max(Style.space(12), Math.min(parent.height - height - Style.space(12), zRect.localY + Math.round((zRect.localHeight - height) / 2))) : Math.round((parent.height - height) / 2)
-        width: zRect ? Math.max(Style.space(260), Math.min(Style.space(460), zRect.localWidth - Style.space(24))) : Style.space(360)
-        height: Math.min(zRect ? Math.max(Style.space(200), zRect.localHeight - Style.space(24)) : Style.space(400), assistCol.implicitHeight + Style.space(28))
+        x: zRect ? Math.max(Style.space(8), Math.min(parent.width - width - Style.space(8), zRect.localX)) : Math.round((parent.width - width) / 2)
+        y: zRect ? Math.max(Style.space(8), Math.min(parent.height - height - Style.space(8), zRect.localY)) : Math.round((parent.height - height) / 2)
+        width: zRect ? Math.max(Style.space(260), Math.min(parent.width - Style.space(16), zRect.localWidth)) : Style.space(520)
+        height: zRect ? Math.max(Style.space(220), Math.min(parent.height - Style.space(16), zRect.localHeight)) : Style.space(440)
         radius: root.cornerRadius
-        color: root.bg
+        color: Qt.rgba(root.bg.r, root.bg.g, root.bg.b, 0.78)
         border.width: Math.max(1, Style.space(2))
-        border.color: root.selectedBg
+        border.color: Qt.rgba(root.borderColor.r, root.borderColor.g, root.borderColor.b, 0.55)
 
-        MouseArea { anchors.fill: parent }
+        // Clicking empty space inside the translucent zone dismisses Snap Assist
+        MouseArea {
+          anchors.fill: parent
+          onClicked: root.dismiss()
+        }
 
         Column {
           id: assistCol
-          anchors.left: parent.left
-          anchors.right: parent.right
-          anchors.top: parent.top
-          anchors.margins: Style.space(14)
-          spacing: Style.space(10)
+          anchors.fill: parent
+          anchors.margins: Style.space(16)
+          spacing: Style.space(12)
 
-          Column {
+          // Header row
+          Row {
+            id: assistHeader
             width: parent.width
-            spacing: Style.space(2)
+            spacing: Style.space(8)
 
             PlainText {
               text: strings.t("assist.title")
@@ -394,98 +431,191 @@ Item {
             }
 
             PlainText {
+              anchors.verticalCenter: parent.verticalCenter
               text: root.assistSession
                 ? strings.t("assist.subtitle")
                     .arg(Commons.I18n.formatNumber(root.assistSession.zoneIndex + 1))
                     .arg(Commons.I18n.formatNumber(root.assistSession.totalZones))
                 : ""
-              color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.65)
+              color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.68)
               font.pixelSize: Style.font.caption
             }
           }
 
+          // Scrollable live-thumbnail grid
           Flickable {
+            id: assistFlick
             width: parent.width
-            height: Math.min(Style.space(320), candidateList.implicitHeight)
-            contentHeight: candidateList.implicitHeight
+            height: Math.max(Style.space(120), assistCol.height - assistHeader.implicitHeight - assistHintLbl.implicitHeight - Style.space(28))
+            contentWidth: width
+            contentHeight: assistGrid.implicitHeight
             clip: true
 
-            Column {
-              id: candidateList
-              width: parent.width
-              spacing: Style.space(6)
+            Grid {
+              id: assistGrid
+              anchors.horizontalCenter: parent.horizontalCenter
+              readonly property int maxCols: assistFlick.width >= Style.space(760)
+                ? 3
+                : (assistFlick.width >= Style.space(420) ? 2 : 1)
+              columns: Math.max(1, Math.min(maxCols, Math.max(1, root.assistCandidates.length)))
+              columnSpacing: Style.space(14)
+              rowSpacing: Style.space(14)
+
+              readonly property real tileW: Math.min(
+                Style.space(340),
+                Math.floor((assistFlick.width - columnSpacing * (columns - 1)) / columns)
+              )
+              readonly property real previewH: Math.round(tileW * 0.62)
+              readonly property real footerH: Style.space(32)
 
               Repeater {
                 model: root.assistCandidates.length
 
                 delegate: Rectangle {
-                  id: candRow
+                  id: candTile
                   required property int index
                   readonly property var itemData: root.assistCandidates[index]
                   readonly property bool isSel: root.selectedCandidateIndex === index
                   readonly property string iconSrc: root.iconPathForClass(itemData.className)
+                  readonly property var waylandHandle: root.waylandToplevelForAddress(itemData.address)
 
-                  width: candidateList.width
-                  height: Style.space(42)
+                  width: assistGrid.tileW
+                  height: assistGrid.previewH + assistGrid.footerH
                   radius: Math.max(4, root.cornerRadius - 2)
-                  color: isSel ? root.selectedBg : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.05)
+                  color: isSel
+                    ? Qt.rgba(root.selectedBg.r, root.selectedBg.g, root.selectedBg.b, 0.24)
+                    : Qt.rgba(root.bg.r, root.bg.g, root.bg.b, 0.72)
+                  border.width: isSel ? Math.max(2, Style.space(2)) : 1
+                  border.color: isSel
+                    ? root.selectedBg
+                    : Qt.rgba(root.borderColor.r, root.borderColor.g, root.borderColor.b, 0.42)
+                  scale: isSel ? 1.02 : 1.0
 
-                  Row {
+                  Behavior on scale {
+                    NumberAnimation {
+                      duration: Style.duration(120)
+                      easing.type: Easing.Bezier
+                      easing.bezierCurve: Style.easeOut
+                    }
+                  }
+
+                  Column {
                     anchors.fill: parent
-                    anchors.leftMargin: Style.space(10)
-                    anchors.rightMargin: Style.space(10)
-                    spacing: Style.space(10)
+                    anchors.margins: Style.space(6)
+                    spacing: Style.space(6)
 
-                    Image {
-                      anchors.verticalCenter: parent.verticalCenter
-                      width: Style.space(20)
-                      height: Style.space(20)
-                      source: candRow.iconSrc
-                      visible: candRow.iconSrc !== ""
-                      sourceSize.width: 40
-                      sourceSize.height: 40
-                      asynchronous: true
+                    // Live window preview frame
+                    Rectangle {
+                      id: previewFrame
+                      width: parent.width
+                      height: Math.max(Style.space(60), assistGrid.previewH - Style.space(12))
+                      radius: Math.max(3, root.cornerRadius - 4)
+                      color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
+                      clip: true
+
+                      ScreencopyView {
+                        id: thumbCapture
+                        anchors.centerIn: parent
+                        captureSource: candTile.waylandHandle
+                        live: root.opened && root.mode === "assist" && !!candTile.waylandHandle
+                        paintCursor: false
+                        constraintSize: Qt.size(
+                          Math.max(1, Math.round(previewFrame.width)),
+                          Math.max(1, Math.round(previewFrame.height))
+                        )
+                        visible: hasContent
+
+                        readonly property real aspect: (sourceSize.width > 0 && sourceSize.height > 0)
+                          ? (sourceSize.width / sourceSize.height)
+                          : (16 / 10)
+                        readonly property real frameAspect: previewFrame.height > 0
+                          ? (previewFrame.width / previewFrame.height)
+                          : (16 / 10)
+
+                        width: aspect >= frameAspect ? previewFrame.width : Math.round(previewFrame.height * aspect)
+                        height: aspect >= frameAspect ? Math.round(previewFrame.width / aspect) : previewFrame.height
+                      }
+
+                      // Graceful icon fallback when no live screencopy frame is available
+                      Column {
+                        anchors.centerIn: parent
+                        visible: !thumbCapture.hasContent
+                        spacing: Style.space(6)
+
+                        Image {
+                          anchors.horizontalCenter: parent.horizontalCenter
+                          width: Style.space(36)
+                          height: Style.space(36)
+                          source: candTile.iconSrc
+                          visible: candTile.iconSrc !== ""
+                          sourceSize.width: 72
+                          sourceSize.height: 72
+                          asynchronous: true
+                        }
+
+                        PlainText {
+                          anchors.horizontalCenter: parent.horizontalCenter
+                          visible: candTile.iconSrc === ""
+                          text: "󰖯"
+                          color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.65)
+                          font.pixelSize: Style.space(28)
+                        }
+
+                        PlainText {
+                          anchors.horizontalCenter: parent.horizontalCenter
+                          width: Math.min(previewFrame.width - Style.space(16), implicitWidth)
+                          text: candTile.itemData.className || candTile.itemData.title
+                          color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.62)
+                          font.pixelSize: Style.font.caption
+                          elide: Text.ElideRight
+                          horizontalAlignment: Text.AlignHCenter
+                        }
+                      }
                     }
 
-                    PlainText {
-                      anchors.verticalCenter: parent.verticalCenter
-                      visible: candRow.iconSrc === ""
-                      text: "󰖯"
-                      color: candRow.isSel ? root.selectedFg : root.fg
-                      font.pixelSize: Style.font.subtitle
-                    }
+                    // Window title & app icon footer
+                    Row {
+                      width: parent.width
+                      height: assistGrid.footerH - Style.space(6)
+                      spacing: Style.space(6)
 
-                    Column {
-                      anchors.verticalCenter: parent.verticalCenter
-                      width: parent.width - Style.space(90)
-                      spacing: Style.space(1)
-
-                      PlainText {
-                        width: parent.width
-                        text: candRow.itemData.title
-                        color: candRow.isSel ? root.selectedFg : root.fg
-                        font.pixelSize: Style.font.body
-                        font.bold: candRow.isSel
-                        elide: Text.ElideRight
+                      Image {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Style.space(16)
+                        height: Style.space(16)
+                        source: candTile.iconSrc
+                        visible: candTile.iconSrc !== ""
+                        sourceSize.width: 32
+                        sourceSize.height: 32
+                        asynchronous: true
                       }
 
                       PlainText {
-                        width: parent.width
-                        text: candRow.itemData.className
-                        color: candRow.isSel
-                          ? Qt.rgba(root.selectedFg.r, root.selectedFg.g, root.selectedFg.b, 0.78)
-                          : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.58)
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: candTile.iconSrc === ""
+                        text: "󰖯"
+                        color: root.fg
                         font.pixelSize: Style.font.caption
+                      }
+
+                      PlainText {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - Style.space(24) - (wsBadge.visible ? (wsBadge.implicitWidth + Style.space(8)) : 0)
+                        text: candTile.itemData.title
+                        color: root.fg
+                        font.pixelSize: Style.font.caption
+                        font.bold: candTile.isSel
                         elide: Text.ElideRight
                       }
-                    }
 
-                    PlainText {
-                      anchors.verticalCenter: parent.verticalCenter
-                      visible: !candRow.itemData.sameWorkspace
-                      text: strings.t("assist.workspaceBadge").arg(Commons.I18n.formatNumber(candRow.itemData.workspaceId))
-                      color: candRow.isSel ? root.selectedFg : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.55)
-                      font.pixelSize: Style.font.caption
+                      PlainText {
+                        id: wsBadge
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: !candTile.itemData.sameWorkspace
+                        text: strings.t("assist.workspaceBadge").arg(Commons.I18n.formatNumber(candTile.itemData.workspaceId))
+                        color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.62)
+                        font.pixelSize: Style.font.caption
+                      }
                     }
                   }
 
@@ -493,8 +623,8 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onEntered: root.selectedCandidateIndex = candRow.index
-                    onClicked: root.applySelectedAssistCandidate(candRow.index)
+                    onEntered: root.selectedCandidateIndex = candTile.index
+                    onClicked: root.applySelectedAssistCandidate(candTile.index)
                   }
                 }
               }
@@ -505,15 +635,16 @@ Item {
             visible: root.assistCandidates.length === 0
             width: parent.width
             text: strings.t("assist.empty")
-            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.6)
+            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.65)
             font.pixelSize: Style.font.body
             horizontalAlignment: Text.AlignHCenter
           }
 
           PlainText {
+            id: assistHintLbl
             width: parent.width
             text: strings.t("assist.hint")
-            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.55)
+            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.6)
             font.pixelSize: Style.font.caption
             horizontalAlignment: Text.AlignHCenter
           }

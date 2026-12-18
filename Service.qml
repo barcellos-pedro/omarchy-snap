@@ -28,6 +28,7 @@ Item {
   property bool snapAssistEnabled: true
   property bool snapBarEnabled: true
   property bool snapGroupsEnabled: true
+  property bool dragToSnapEnabled: true
   property string gapMode: "hyprland" // "hyprland" | "custom"
   property int customGapPx: 10
 
@@ -55,6 +56,10 @@ Item {
   // Active Snap Assist session (consumed by SnapOverlay.qml)
   property var assistSession: null
 
+  // Active drag-to-edge preview (consumed by DragPreview.qml)
+  property var dragPreview: null
+  readonly property string _watcherInstanceId: "snap_" + Date.now() + "_" + Math.floor(Math.random() * 100000)
+
   // Queued action to run after the next Hyprland snapshot completes
   property var _pendingCallback: null
 
@@ -81,10 +86,12 @@ Item {
           if (typeof parsed.snapAssistEnabled === "boolean") root.snapAssistEnabled = parsed.snapAssistEnabled
           if (typeof parsed.snapBarEnabled === "boolean") root.snapBarEnabled = parsed.snapBarEnabled
           if (typeof parsed.snapGroupsEnabled === "boolean") root.snapGroupsEnabled = parsed.snapGroupsEnabled
+          if (typeof parsed.dragToSnapEnabled === "boolean") root.dragToSnapEnabled = parsed.dragToSnapEnabled
           if (parsed.gapMode === "hyprland" || parsed.gapMode === "custom") root.gapMode = parsed.gapMode
           if (typeof parsed.customGapPx === "number" && isFinite(parsed.customGapPx)) {
             root.customGapPx = Math.max(0, Math.min(64, Math.round(parsed.customGapPx)))
           }
+          root.syncDragWatcher()
         } catch (e) {
           console.warn("io.github.barcellos-pedro.snap: failed to parse settings:", e)
         }
@@ -97,6 +104,7 @@ Item {
       snapAssistEnabled: root.snapAssistEnabled,
       snapBarEnabled: root.snapBarEnabled,
       snapGroupsEnabled: root.snapGroupsEnabled,
+      dragToSnapEnabled: root.dragToSnapEnabled,
       gapMode: root.gapMode,
       customGapPx: root.customGapPx
     }, null, 2)
@@ -111,10 +119,87 @@ Item {
     if (key === "snapAssistEnabled") snapAssistEnabled = !!value
     else if (key === "snapBarEnabled") snapBarEnabled = !!value
     else if (key === "snapGroupsEnabled") snapGroupsEnabled = !!value
+    else if (key === "dragToSnapEnabled") {
+      dragToSnapEnabled = !!value
+      syncDragWatcher()
+    }
     else if (key === "gapMode" && (value === "hyprland" || value === "custom")) gapMode = value
     else if (key === "customGapPx") customGapPx = Math.max(0, Math.min(64, Math.round(Number(value) || 0)))
     else return
     saveSettings()
+  }
+
+  function syncDragWatcher() {
+    if (root.dragToSnapEnabled) {
+      execLua(Bridge.buildInstallDragWatcherLua({ instanceId: root._watcherInstanceId }))
+    } else {
+      root.dragPreview = null
+      execLua(Bridge.buildUninstallDragWatcherLua(""))
+    }
+  }
+
+  function uninstallDragWatcher() {
+    root.dragPreview = null
+    execLua(Bridge.buildUninstallDragWatcherLua(root._watcherInstanceId))
+  }
+
+  function handleDragEvent(payload) {
+    var raw = String(payload || "")
+    if (!raw || raw === "clear") {
+      root.dragPreview = null
+      return
+    }
+    var parts = raw.split(":")
+    var action = parts[0]
+
+    if (action === "preview" && parts.length >= 5) {
+      if (!root.dragToSnapEnabled) return
+      var pAddr = Bridge.normalizeAddress(parts[1])
+      var pMonName = parts[2]
+      var pLayoutId = parts[3]
+      var pZone = Number(parts[4])
+      if (!pAddr || !isFinite(pZone)) return
+
+      var applyPreview = function() {
+        var mon = root.monitorByName(pMonName) || root.focusedMonitor()
+        if (!mon) return
+        var layout = Layouts.resolveLayout(pLayoutId)
+        var client = root.clientByAddress(pAddr)
+        var rects = Layouts.computeZoneRects(mon, layout, root.effectiveGaps(client), root.dockInsetsForMonitor(mon))
+        if (pZone < 0 || pZone >= rects.length) return
+        root.dragPreview = {
+          address: pAddr,
+          monitorName: String(mon.name || ""),
+          layoutId: layout.id,
+          zoneIndex: pZone,
+          zoneRect: rects[pZone]
+        }
+      }
+
+      if (root.monitors.length === 0 || !root.monitorByName(pMonName)) {
+        root.refreshSnapshot(applyPreview)
+      } else {
+        applyPreview()
+      }
+    } else if (action === "drop" && parts.length >= 5) {
+      root.dragPreview = null
+      if (!root.dragToSnapEnabled) return
+      var dAddr = Bridge.normalizeAddress(parts[1])
+      var dMonName = parts[2]
+      var dLayoutId = parts[3]
+      var dZone = Number(parts[4])
+      if (!dAddr || !isFinite(dZone)) return
+      root.applyZone(dLayoutId, dZone, dAddr, true, dMonName)
+    } else if (action === "detached" && parts.length >= 2) {
+      root.dragPreview = null
+      var detAddr = Bridge.normalizeAddress(parts[1])
+      if (detAddr && root._windowSlots[detAddr]) {
+        root.removeAddressFromGroups(detAddr)
+        var nextSlots = Object.assign({}, root._windowSlots)
+        delete nextSlots[detAddr]
+        root._windowSlots = nextSlots
+      }
+    }
   }
 
   // ------------------------------------------------------ Hyprland Gaps Sync
@@ -421,11 +506,11 @@ Item {
     return out
   }
 
-  function applyZone(layoutId, zoneIndex, targetAddress, allowAssist) {
+  function applyZone(layoutId, zoneIndex, targetAddress, allowAssist, targetMonitorName) {
     var zi = Number(zoneIndex)
     var wantAssist = allowAssist !== false
     refreshSnapshot(function() {
-      var mon = root.focusedMonitor()
+      var mon = (targetMonitorName ? root.monitorByName(targetMonitorName) : null) || root.focusedMonitor()
       if (!mon) return
       var client = targetAddress ? root.clientByAddress(targetAddress) : root.activeWindow
       if (!client || !client.address) return
@@ -480,6 +565,7 @@ Item {
         if (nextZone >= 0) {
           var candidates = root.eligibleAssistCandidates(placedAddrs, wsId)
           if (candidates.length > 0) {
+            Hyprland.refreshToplevels()
             root.assistSession = {
               layoutId: layout.id,
               monitorName: String(mon.name || ""),
@@ -656,6 +742,11 @@ Item {
         if (monParts.length >= 1) root.focusedMonitorName = monParts[0]
       } else if (name === "configreloaded") {
         gapsProc.running = true
+        root.syncDragWatcher()
+      } else if (name === "custom") {
+        if (data.indexOf("omarchy_snap_drag:") === 0) {
+          root.handleDragEvent(data.slice("omarchy_snap_drag:".length))
+        }
       }
     }
   }
@@ -702,9 +793,23 @@ Item {
     }
   }
 
+  Loader {
+    id: dragPreviewLoader
+    active: root.dragToSnapEnabled
+    source: Qt.resolvedUrl("DragPreview.qml")
+    onLoaded: {
+      if (item) item.service = root
+    }
+  }
+
   Component.onCompleted: {
     loadSettingsProc.running = true
     gapsProc.running = true
     refreshSnapshot(null)
+    syncDragWatcher()
+  }
+
+  Component.onDestruction: {
+    uninstallDragWatcher()
   }
 }

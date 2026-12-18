@@ -28,6 +28,8 @@
   "popup.group.restore": "Focus",
   "popup.group.tileAll": "Tile All",
   "popup.group.ungroup": "Ungroup",
+  "settings.dragToSnap": "Drag to Edge",
+  "settings.dragToSnapDesc": "Drag windows to screen edges or corners to snap",
   "settings.snapAssist": "Snap Assist",
   "settings.snapAssistDesc": "Prompt to fill remaining zones after snapping",
   "settings.snapBar": "Snap Bar",

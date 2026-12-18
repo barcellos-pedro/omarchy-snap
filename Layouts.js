@@ -256,3 +256,61 @@ function resolveLayout(layoutId) {
   if (String(layoutId || "") === "full") return fullLayout()
   return layoutById(layoutId)
 }
+
+// Classify a cursor position against a monitor's edges and corners for
+// drag-to-edge snapping. Returns { layoutId, zoneIndex } or null.
+function edgeZoneTarget(cursorX, cursorY, monitor, options) {
+  if (!monitor) return null
+  var cx = Number(cursorX)
+  var cy = Number(cursorY)
+  if (!isFinite(cx) || !isFinite(cy)) return null
+
+  var scale = Number(monitor.scale)
+  if (!isFinite(scale) || scale <= 0) scale = 1
+
+  var logW = Math.floor(Number(monitor.width || 0) / scale)
+  var logH = Math.floor(Number(monitor.height || 0) / scale)
+  if (logW <= 0 || logH <= 0) return null
+
+  var transform = Number(monitor.transform || 0)
+  if (transform % 2 === 1) {
+    var tmp = logW
+    logW = logH
+    logH = tmp
+  }
+
+  var monX = Number(monitor.x || 0)
+  var monY = Number(monitor.y || 0)
+  var lx = cx - monX
+  var ly = cy - monY
+  if (lx < -2 || ly < -2 || lx > logW + 2 || ly > logH + 2) return null
+
+  var opts = options || {}
+  var edge = (typeof opts.edgeThreshold === "number" && opts.edgeThreshold > 0) ? opts.edgeThreshold : 18
+  var cornerRaw = (typeof opts.cornerSize === "number" && opts.cornerSize > 0) ? opts.cornerSize : 120
+  var corner = Math.min(cornerRaw, Math.floor(Math.min(logW, logH) / 3))
+
+  var nearLeft = lx <= edge
+  var nearRight = lx >= (logW - edge)
+  var nearTop = ly <= edge
+  var nearBottom = ly >= (logH - edge)
+
+  if ((nearLeft && ly <= corner) || (nearTop && lx <= corner)) {
+    return { layoutId: "grid-2x2", zoneIndex: 0 }
+  }
+  if ((nearRight && ly <= corner) || (nearTop && lx >= (logW - corner))) {
+    return { layoutId: "grid-2x2", zoneIndex: 1 }
+  }
+  if ((nearLeft && ly >= (logH - corner)) || (nearBottom && lx <= corner)) {
+    return { layoutId: "grid-2x2", zoneIndex: 2 }
+  }
+  if ((nearRight && ly >= (logH - corner)) || (nearBottom && lx >= (logW - corner))) {
+    return { layoutId: "grid-2x2", zoneIndex: 3 }
+  }
+
+  if (nearLeft) return { layoutId: "split-50-50", zoneIndex: 0 }
+  if (nearRight) return { layoutId: "split-50-50", zoneIndex: 1 }
+  if (nearTop) return { layoutId: "full", zoneIndex: 0 }
+
+  return null
+}
