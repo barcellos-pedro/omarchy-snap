@@ -6,11 +6,12 @@ A Windows Snap–inspired window arrangement plugin for **Omarchy 4.5 / 4.6+** (
 
 ## Features
 
+- **Drag-to-Edge Snapping** — Drag any window (via titlebar or `Super + Left-Drag`) to the left/right edges for 50/50 halves, any of the 4 corners for 2×2 quarters, or top-center to maximize, with a smooth translucent drop-zone preview.
 - **Snap Layouts Flyout (`Super + Z`)** — Keyboard- and mouse-driven layout picker with monitor-adaptive presets:
   - **Standard (16:9 / 16:10):** 50/50 Split, 70/30 Split, 1 Left + 2 Right, 2×2 Grid, 3 Columns, and 25/50/25 Center Focus.
   - **Ultrawide (≥21:9):** Adds Focus + 2 Right and 4 Columns.
 - **Directional Keyboard Snapping (`Super + Alt + Arrows`)** — Snap to halves, cycle into quarters, maximize to usable area, or restore (`Super + Alt + Backspace`).
-- **Snap Assist** — After placing a window in a multi-zone layout, automatically prompts you to fill the remaining unoccupied zones with your open windows.
+- **Snap Assist with Live Thumbnails** — After placing a window in a multi-zone layout (via drag-to-edge, keyboard, or flyout), automatically opens a translucent overlay in the remaining zone displaying live window thumbnails (`ScreencopyView`) to click or arrow-select into place.
 - **Snap Groups** — Automatically groups 2+ windows snapped into the same layout so you can re-focus, re-tile, or ungroup them from the Omarchy bar with one click.
 - **Top-Edge Snap Bar** — A subtle top-center trigger pill that expands on hover into a compact layout picker strip.
 - **Bar, Dock, Titlebar & HiDPI Aware** — Respects `monitor.reserved` bar insets, fractional scaling, rotated monitors, Omarchy `hyprbars` titlebars on floating workspaces, and the Omarchy dock when set to `"always"`.
@@ -49,7 +50,7 @@ omarchy bar put io.github.barcellos-pedro.snap --section right
 ### 2. Add Hyprland keybindings
 
 > [!NOTE]
-> Omarchy plugins do not modify Hyprland keybindings automatically. Adding the bindings below to `~/.config/hypr/bindings.lua` enables keyboard snapping (`Super + Z` flyout and directional shortcuts). Without them, you can still trigger layouts from the **Bar Widget** or **Top-Edge Snap Bar**.
+> Omarchy plugins do not modify Hyprland keybindings automatically. Adding the bindings below to `~/.config/hypr/bindings.lua` enables keyboard snapping (`Super + Z` flyout and directional shortcuts). Without them, you can still snap windows via **Drag to Edge**, the **Bar Widget**, or the **Top-Edge Snap Bar**.
 
 #### Recommended (conflict-free with Omarchy defaults)
 
@@ -109,11 +110,12 @@ hyprctl reload
 | `Super + Alt + Left / Right` | Snap active window to left or right half |
 | `Super + Alt + Up / Down` | Cycle snapped half into top/bottom quarter, maximize to usable area, or unsnap |
 | `Super + Alt + Backspace` | Unsnap active window and restore its previous tiled or floating geometry |
+| **Drag window to screen edge / corner** | Show translucent drop preview and release to snap (left/right halves, 4-corner 2×2 quarters, top-center maximize) |
 | **Top-center screen edge** | Hover the subtle top pill (`![pill](assets/snap-bar-pill.png)`) to reveal the compact **Snap Bar** |
 | **Bar widget (left-click)** | Open **Snap Groups** & **Settings** popup card |
 | **Bar widget (right-click)** | Toggle the **Snap Layouts** flyout directly |
 
-Settings (Snap Assist, Snap Bar, Snap Groups, and Hyprland vs. Custom gap size) are persisted in `~/.local/state/omarchy/io.github.barcellos-pedro.snap.json`.
+Settings (Drag to Edge, Snap Assist, Snap Bar, Snap Groups, and Hyprland vs. Custom gap size) are persisted in `~/.local/state/omarchy/io.github.barcellos-pedro.snap.json`.
 
 ---
 
@@ -135,7 +137,8 @@ flowchart LR
         BR["HyprlandBridge.js<br/>Validated Atomic Lua Builder"]
 
         subgraph UI["QML Views (sharing LayoutPreview.qml)"]
-            OV["SnapOverlay.qml<br/>Super+Z Flyout & Snap Assist"]
+            OV["SnapOverlay.qml<br/>Super+Z Flyout & Live Thumbnail Snap Assist"]
+            DP["DragPreview.qml<br/>Translucent Drop-Zone Preview"]
             BW["BarWidget.qml<br/>Groups & Settings PopupCard"]
             SB["SnapBar.qml<br/>Top-Edge Hover Strip"]
         end
@@ -145,27 +148,29 @@ flowchart LR
 
     KB -->|"omarchy-shell IPC"| SVC
     KB -->|"shell toggle"| OV
-    EV -->|"closewindow / movewindow / workspace"| SVC
+    EV -->|"closewindow / movewindow / workspace / custom drag"| SVC
     USER --> BW
     USER --> SB
 
     OV <-->|"shell.serviceFor()"| SVC
+    DP --> SVC
     BW <-->|"bar.shell.serviceFor()"| SVC
     SB --> SVC
 
     SVC --> LAY
     SVC --> BR
-    BR -->|"atomic float / resize / move / focus"| HYPR
+    BR -->|"atomic snap / restore / drag watcher"| HYPR
     HYPR -.->|"hyprctl -j monitors, clients, layers"| SVC
 ```
 
 | File | Role |
 |---|---|
 | `manifest.json` | Declares `service`, `overlay`, and `bar-widget` entry points (`keepLoaded: true`) |
-| `Service.qml` | Long-lived state hub: `ShellIpc`, Snap Groups, pre-snap restore bounds, Hyprland event listeners, and settings persistence |
-| `Layouts.js` | Pure geometry math: monitor-adaptive presets, HiDPI scale, rotation, `reserved` bar insets, `hyprbars` titlebar offset, and dock clearance |
-| `HyprlandBridge.js` | Strict address validation, text sanitization, and atomic `hyprctl eval` Lua command generation |
-| `SnapOverlay.qml` | Fullscreen `OverlayWindow` powering both the `Super + Z` Snap Flyout and Snap Assist zone picker |
+| `Service.qml` | Long-lived state hub: `ShellIpc`, Snap Groups, pre-snap restore bounds, Hyprland event & drag-watcher lifecycle, and settings persistence |
+| `Layouts.js` | Pure geometry math: monitor-adaptive presets, edge/corner hit-testing, HiDPI scale, rotation, `reserved` bar insets, `hyprbars` titlebar offset, and dock clearance |
+| `HyprlandBridge.js` | Strict address validation, text sanitization, atomic `hyprctl eval` Lua command generation, and runtime drag-watcher Lua builder |
+| `SnapOverlay.qml` | Fullscreen `OverlayWindow` powering both the `Super + Z` Snap Flyout and live-thumbnail (`ScreencopyView`) Snap Assist zone picker |
+| `DragPreview.qml` | Click-through translucent `PanelWindow` showing the target drop zone while dragging a window near a monitor edge or corner |
 | `BarWidget.qml` | Bar button + `PopupCard` for managing Snap Groups and toggling settings |
 | `SnapBar.qml` | Top-center hover strip for quick mouse-driven layout picking |
 | `LayoutPreview.qml` | Reusable miniature layout renderer shared across Flyout, Snap Bar, and Group cards |

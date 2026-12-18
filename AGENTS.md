@@ -13,10 +13,11 @@ Omarchy Snap runs inside Omarchy's single long-lived `omarchy-shell` (Quickshell
 | Path | Role |
 |---|---|
 | `manifest.json` | Plugin metadata (`schemaVersion: 1`, reverse-DNS `id`, `kinds`, `entryPoints`, `barWidget` config) |
-| `Service.qml` | Long-lived state hub: `ShellIpc`, Snap Groups, pre-snap restore bounds (`_preSnapState`), slot tracking (`_windowSlots`), Hyprland Socket2 (`Hyprland.rawEvent`) listeners, atomic Hyprland snapshots, settings I/O, and `SnapBar.qml` `Loader` |
-| `Layouts.js` | Pure `.pragma library` geometry engine: standard & ultrawide presets, HiDPI/rotation/inset usable area math, pixel-accurate zone rectangles, and directional snapping state machine |
-| `HyprlandBridge.js` | Pure `.pragma library` Lua builder: strict address validation, text sanitization, and atomic `hyprctl eval` snippet generation (`buildSnapLua`, `buildRestoreLua`, `buildRaiseGroupLua`) |
-| `SnapOverlay.qml` | Fullscreen `OverlayWindow` powering both the `Super + Z` Snap Layouts flyout (`mode: "flyout"`) and Snap Assist window picker (`mode: "assist"`) |
+| `Service.qml` | Long-lived state hub: `ShellIpc`, Snap Groups, pre-snap restore bounds (`_preSnapState`), slot tracking (`_windowSlots`), Hyprland Socket2 (`Hyprland.rawEvent`) listeners (including `custom>>omarchy_snap_drag:...`), runtime Lua drag-watcher lifecycle, atomic Hyprland snapshots, settings I/O, and `SnapBar.qml` / `DragPreview.qml` `Loader`s |
+| `Layouts.js` | Pure `.pragma library` geometry engine: standard & ultrawide presets, HiDPI/rotation/inset usable area math, pixel-accurate zone rectangles, edge/corner hit-testing (`edgeZoneTarget`), and directional snapping state machine |
+| `HyprlandBridge.js` | Pure `.pragma library` Lua builder: strict address validation, text sanitization, atomic `hyprctl eval` snippet generation (`buildSnapLua`, `buildRestoreLua`, `buildRaiseGroupLua`), and runtime drag-watcher install/uninstall builders (`buildInstallDragWatcherLua`, `buildUninstallDragWatcherLua`) |
+| `SnapOverlay.qml` | Fullscreen `OverlayWindow` powering both the `Super + Z` Snap Layouts flyout (`mode: "flyout"`) and live-thumbnail (`ScreencopyView` via `Hyprland.toplevels`) Snap Assist zone picker (`mode: "assist"`) |
+| `DragPreview.qml` | Click-through translucent `PanelWindow` (`WlrLayer.Top`, `WlrKeyboardFocus.None`, `mask: Region {}`) loaded dynamically by `Service.qml` when `dragToSnapEnabled` is `true` |
 | `BarWidget.qml` | Bar button + `PopupCard` for managing active Snap Groups and toggling plugin settings |
 | `SnapBar.qml` | Top-center hover strip (`PanelWindow`) loaded dynamically by `Service.qml` when `snapBarEnabled` is `true` |
 | `LayoutPreview.qml` | Reusable miniature layout thumbnail shared by `SnapOverlay.qml`, `SnapBar.qml`, and `BarWidget.qml` |
@@ -29,7 +30,10 @@ Omarchy Snap runs inside Omarchy's single long-lived `omarchy-shell` (Quickshell
 - **Shared service access**:
   - From `SnapOverlay.qml`: `shell.serviceFor("io.github.barcellos-pedro.snap")`
   - From `BarWidget.qml`: `bar.shell.serviceFor("io.github.barcellos-pedro.snap")`
-  - `SnapBar.qml` receives `service = root` directly from `Service.qml`'s `Loader`.
+  - `SnapBar.qml` and `DragPreview.qml` receive `service = root` directly from `Service.qml`'s `Loader`s.
+- **Runtime drag-to-edge watcher**:
+  - Installed inside Hyprland via `hyprctl eval` (`_G.__omarchy_snap_drag`) using `non_consuming = true, transparent = true, ignore_mods = true` binds on `mouse:272` (press & release) and a 33 ms `hl.timer` active only while the left mouse button is held down.
+  - Emits `custom>>omarchy_snap_drag:<preview|drop|detached|clear>:...` on Socket2; guarded by a per-instance `_watcherInstanceId` so `Component.onDestruction` during `reloadPlugins` cannot unbind a newly loaded instance's watcher.
 - **`ShellIpc` endpoints** (`target: "io.github.barcellos-pedro.snap"` in `Service.qml`):
   - `snapDirection(dir: string)` — directional snap/cycle/unsnap (`left`, `right`, `up`, `down`)
   - `unsnap()` — restore the active window's pre-snap tiled/floating state
@@ -89,10 +93,12 @@ Both JS files use `.pragma library` and have zero `Qt`/`Quickshell` dependencies
   - `isUltrawide(monitor)`: aspect ratio `>= 2.0` enables `ULTRAWIDE_EXTRA_LAYOUTS`.
   - `computeZoneRects(...)`: outer edges use `gapsOut`, interior shared edges split `gapsIn` evenly (`floor(gIn / 2)` / `gIn - floor(gIn / 2)`), and `titlebarHeight` offsets `y` down and shrinks `height`.
   - `nextDirectionalTarget(currentSlot, direction)`: verifies half ↔ quarter ↔ full ↔ unsnap transitions.
+  - `edgeZoneTarget(cursorX, cursorY, monitor, options)`: verifies left/right halves, 4-corner `grid-2x2` quarters, top-center `full`, interior/bottom `null`, HiDPI scaling, rotation, and multi-monitor offsets.
 - **`HyprlandBridge.js` invariants**:
   - `normalizeAddress` accepts valid hex addresses (with or without `0x`) and rejects anything not matching `^0x[0-9a-fA-F]+$`.
   - `sanitizeText` strips control characters (`\u0000-\u001F`, `\u007F`), removes `<` and `>`, and truncates to `maxLen`.
   - `buildSnapLua`, `buildRestoreLua`, and `buildRaiseGroupLua` return `""` for invalid addresses and integer-rounded coordinates for valid inputs.
+  - `buildInstallDragWatcherLua` / `buildUninstallDragWatcherLua` generate valid Lua with sanitized `instanceId` guards and clean timer/bind teardown.
 
 ### Live Integration & Manual Verification
 
@@ -110,11 +116,12 @@ omarchy-shell io.github.barcellos-pedro.snap applyZone split-70-30 0
 ```
 
 Manual checklist for UI or geometry changes:
-1. **Flyout (`Super + Z`)**: Arrow keys, `1–6` layout hotkeys, `Enter` to snap, `Esc` to dismiss.
-2. **Snap Assist**: Snapping into a multi-zone layout prompts for remaining unoccupied zones when `snapAssistEnabled` is on and eligible windows exist (special workspaces with `id < 1` must be excluded).
-3. **Bar Widget**: Left-click opens Groups & Settings `PopupCard`; right-click toggles Flyout; verify vertical bar mode renders compact glyph-only button without clipping.
-4. **Top-Edge Snap Bar**: Hovering top-center expands smoothly and collapses cleanly on exit; respects `snapBarEnabled`.
-5. **Omarchy Environment Edge Cases**: Verify `hyprbars` 30px titlebar offset on floating workspaces (`omarchy-titlebar*` tag) and `omarchy-dock` clearance when `dock.visibility === "always"`.
+1. **Drag-to-Edge**: Dragging a window (titlebar or `Super + Left-Drag`) to left/right edges, 4 corners, or top-center shows the click-through translucent `DragPreview` without stealing input; releasing snaps the window and launches Snap Assist for multi-zone layouts; resizing or normal clicks must not trigger preview; toggling `dragToSnapEnabled` cleanly installs/uninstalls `_G.__omarchy_snap_drag`.
+2. **Flyout (`Super + Z`)**: Arrow keys, `1–6` layout hotkeys, `Enter` to snap, `Esc` to dismiss.
+3. **Snap Assist**: Snapping into a multi-zone layout opens a translucent zone-filling overlay with live `ScreencopyView` thumbnails (and icon fallback when `!hasContent`) when `snapAssistEnabled` is on and eligible windows exist (special workspaces with `id < 1` must be excluded); 2D arrow keys + `Enter` and mouse click both place the chosen window.
+4. **Bar Widget**: Left-click opens Groups & Settings `PopupCard`; right-click toggles Flyout; verify vertical bar mode renders compact glyph-only button without clipping.
+5. **Top-Edge Snap Bar**: Hovering top-center expands smoothly and collapses cleanly on exit; respects `snapBarEnabled`.
+6. **Omarchy Environment Edge Cases**: Verify `hyprbars` 30px titlebar offset on floating workspaces (`omarchy-titlebar*` tag) and `omarchy-dock` clearance when `dock.visibility === "always"`.
 
 ---
 
