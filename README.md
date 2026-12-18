@@ -2,7 +2,7 @@
 
 A Windows Snap–inspired window arrangement plugin for **Omarchy 4.5 / 4.6+** (`omarchy-shell` / Quickshell + Hyprland).
 
-![Omarchy Snap Layouts Flyout](preview.jpg)
+![Omarchy Snap Overview](preview.jpg)
 
 ## Features
 
@@ -18,6 +18,12 @@ A Windows Snap–inspired window arrangement plugin for **Omarchy 4.5 / 4.6+** (
 - **Native Omarchy Integration** — Follows your live Omarchy theme, animations (`omarchy toggle animations`), corner radius, and language catalog, with zero extra Quickshell processes.
 
 ### Screenshots
+
+#### Snap Layouts Flyout
+
+Press `Super + Z` (or right-click the bar icon) to open the keyboard- and mouse-driven layout picker:
+
+![Omarchy Snap Layouts Flyout](assets/snap-flyout.jpg)
 
 #### Snap Assist
 
