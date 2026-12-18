@@ -19,9 +19,27 @@ A Windows Snap–inspired window arrangement plugin for **Omarchy 4.5 / 4.6+** (
 
 ### Screenshots
 
-| Top-Edge Snap Bar | Bar Widget — Snap Groups | Bar Widget — Settings |
-|---|---|---|
-| ![Snap Bar](assets/snap-bar.png) | ![Snap Groups](assets/popup-groups.png) | ![Settings](assets/popup-settings.png) |
+#### Snap Assist
+
+After snapping a window into a multi-zone layout, pick another window from live thumbnails to fill the remaining zone:
+
+![Snap Assist with Live Thumbnails](assets/snap-assist.jpg)
+
+#### Top-Edge Snap Bar
+
+Hover the subtle top-center trigger pill to reveal the compact layout picker strip:
+
+![Top-Edge Snap Bar Trigger Pill](assets/snap-bar-pill.png)
+
+![Top-Edge Snap Bar Expanded](assets/snap-bar.png)
+
+#### Bar Widget
+
+Left-click the bar icon to manage active **Snap Groups** or toggle plugin **Settings** (right-click to toggle the **Snap Layouts** flyout):
+
+| Snap Groups | Settings |
+|---|---|
+| ![Bar Widget — Snap Groups](assets/popup-groups.png) | ![Bar Widget — Settings](assets/popup-settings.png) |
 
 ---
 
@@ -111,7 +129,7 @@ hyprctl reload
 | `Super + Alt + Up / Down` | Cycle snapped half into top/bottom quarter, maximize to usable area, or unsnap |
 | `Super + Alt + Backspace` | Unsnap active window and restore its previous tiled or floating geometry |
 | **Drag window to screen edge / corner** | Show translucent drop preview and release to snap (left/right halves, 4-corner 2×2 quarters, top-center maximize) |
-| **Top-center screen edge** | Hover the subtle top pill (`![pill](assets/snap-bar-pill.png)`) to reveal the compact **Snap Bar** |
+| **Top-center screen edge** | Hover the subtle top-center pill to reveal the compact **Snap Bar** |
 | **Bar widget (left-click)** | Open **Snap Groups** & **Settings** popup card |
 | **Bar widget (right-click)** | Toggle the **Snap Layouts** flyout directly |
 
