@@ -27,6 +27,7 @@ Omarchy Snap runs inside Omarchy's single long-lived `omarchy-shell` (Quickshell
 | `LayoutPreview.qml` | Reusable miniature layout thumbnail shared by `FlyoutCard.qml`, `SnapBar.qml`, and `BarWidget.qml` |
 | `PlainText.qml` | `Text` wrapper enforcing `textFormat: Text.PlainText` and `Style.font.family` |
 | `i18n/en.json` | English translation catalog loaded via `Translations` |
+| `GLOSSARY.md` | Canonical domain glossary: spatial geometry, state entities, lifecycle invariants, interaction workflows, and code-to-UI term mapping |
 | `preview.jpg`, `assets/` | Marketplace preview image and README screenshots |
 
 ### Component Wiring & State Boundaries
