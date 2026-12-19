@@ -13,12 +13,57 @@ BarWidget {
   property bool popupOpen: false
   property string activeTab: "groups" // "groups" | "settings"
 
-  readonly property var snapService: bar && bar.shell ? bar.shell.serviceFor("io.github.barcellos-pedro.snap") : null
+  readonly property var snapService: bar && bar.shell ? bar.shell.serviceFor(root.moduleName) : null
   readonly property var groups: snapService ? snapService.snapGroups : []
   readonly property int groupCount: groups.length
 
+  readonly property var toggleSettingsModel: [
+    { key: "dragToSnapEnabled", titleKey: "settings.dragToSnap", descKey: "settings.dragToSnapDesc" },
+    { key: "snapAssistEnabled", titleKey: "settings.snapAssist", descKey: "settings.snapAssistDesc" },
+    { key: "snapBarEnabled", titleKey: "settings.snapBar", descKey: "settings.snapBarDesc" },
+    { key: "snapGroupsEnabled", titleKey: "settings.snapGroups", descKey: "settings.snapGroupsDesc" }
+  ]
+
+  component ActionPill: Rectangle {
+    id: pill
+    property string label: ""
+    property bool primary: false
+    signal clicked()
+
+    width: pillLbl.implicitWidth + Style.space(12)
+    height: Style.space(22)
+    radius: Math.max(3, Style.cornerRadius - 3)
+    color: pill.primary
+      ? Commons.Color.menu.selectedBackground
+      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.1)
+
+    PlainText {
+      id: pillLbl
+      anchors.centerIn: parent
+      text: pill.label
+      color: pill.primary ? Commons.Color.menu.selectedText : Commons.Color.popups.text
+      font.pixelSize: Style.font.caption
+      font.bold: pill.primary
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      cursorShape: Qt.PointingHandCursor
+      onClicked: pill.clicked()
+    }
+  }
+
   function close() {
     popupOpen = false
+  }
+
+  function settingChecked(key) {
+    if (!snapService) return true
+    if (key === "dragToSnapEnabled") return snapService.dragToSnapEnabled
+    if (key === "snapAssistEnabled") return snapService.snapAssistEnabled
+    if (key === "snapBarEnabled") return snapService.snapBarEnabled
+    if (key === "snapGroupsEnabled") return snapService.snapGroupsEnabled
+    return true
   }
 
   function occupiedMapForGroup(group) {
@@ -58,7 +103,7 @@ BarWidget {
       if (mouseButton === Qt.RightButton) {
         root.popupOpen = false
         if (root.bar && root.bar.shell) {
-          root.bar.shell.toggle("io.github.barcellos-pedro.snap", JSON.stringify({ mode: "flyout" }))
+          root.bar.shell.toggle(root.moduleName, JSON.stringify({ mode: "flyout" }))
         }
       } else {
         root.popupOpen = !root.popupOpen
@@ -181,7 +226,7 @@ BarWidget {
               onClicked: {
                 root.popupOpen = false
                 if (root.bar && root.bar.shell) {
-                  root.bar.shell.summon("io.github.barcellos-pedro.snap", JSON.stringify({ mode: "flyout" }))
+                  root.bar.shell.summon(root.moduleName, JSON.stringify({ mode: "flyout" }))
                 }
               }
             }
@@ -312,74 +357,26 @@ BarWidget {
                 Row {
                   spacing: Style.space(6)
 
-                  Rectangle {
-                    width: focusLbl.implicitWidth + Style.space(12)
-                    height: Style.space(22)
-                    radius: Math.max(3, Style.cornerRadius - 3)
-                    color: Commons.Color.menu.selectedBackground
-
-                    PlainText {
-                      id: focusLbl
-                      anchors.centerIn: parent
-                      text: strings.t("popup.group.restore")
-                      color: Commons.Color.menu.selectedText
-                      font.pixelSize: Style.font.caption
-                      font.bold: true
-                    }
-
-                    MouseArea {
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: {
-                        if (root.snapService) root.snapService.restoreGroup(groupCard.grp.id)
-                        root.popupOpen = false
-                      }
+                  ActionPill {
+                    label: strings.t("popup.group.restore")
+                    primary: true
+                    onClicked: {
+                      if (root.snapService) root.snapService.restoreGroup(groupCard.grp.id)
+                      root.popupOpen = false
                     }
                   }
 
-                  Rectangle {
-                    width: tileLbl.implicitWidth + Style.space(12)
-                    height: Style.space(22)
-                    radius: Math.max(3, Style.cornerRadius - 3)
-                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.1)
-
-                    PlainText {
-                      id: tileLbl
-                      anchors.centerIn: parent
-                      text: strings.t("popup.group.tileAll")
-                      color: Commons.Color.popups.text
-                      font.pixelSize: Style.font.caption
-                    }
-
-                    MouseArea {
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: {
-                        if (root.snapService) root.snapService.tileGroup(groupCard.grp.id)
-                      }
+                  ActionPill {
+                    label: strings.t("popup.group.tileAll")
+                    onClicked: {
+                      if (root.snapService) root.snapService.tileGroup(groupCard.grp.id)
                     }
                   }
 
-                  Rectangle {
-                    width: ungrpLbl.implicitWidth + Style.space(12)
-                    height: Style.space(22)
-                    radius: Math.max(3, Style.cornerRadius - 3)
-                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.1)
-
-                    PlainText {
-                      id: ungrpLbl
-                      anchors.centerIn: parent
-                      text: strings.t("popup.group.ungroup")
-                      color: Commons.Color.popups.text
-                      font.pixelSize: Style.font.caption
-                    }
-
-                    MouseArea {
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: {
-                        if (root.snapService) root.snapService.ungroup(groupCard.grp.id)
-                      }
+                  ActionPill {
+                    label: strings.t("popup.group.ungroup")
+                    onClicked: {
+                      if (root.snapService) root.snapService.ungroup(groupCard.grp.id)
                     }
                   }
                 }
@@ -395,127 +392,39 @@ BarWidget {
         width: parent.width
         spacing: Style.space(10)
 
-        // Drag to Edge toggle
-        Row {
-          width: parent.width
-          spacing: Style.space(8)
+        Repeater {
+          model: root.toggleSettingsModel
 
-          Column {
-            width: parent.width - Style.space(52)
-            spacing: Style.space(2)
+          delegate: Row {
+            required property var modelData
+            width: cardColumn.width
+            spacing: Style.space(8)
 
-            PlainText {
-              text: strings.t("settings.dragToSnap")
-              color: Commons.Color.popups.text
-              font.pixelSize: Style.font.body
-              font.bold: true
+            Column {
+              width: parent.width - Style.space(52)
+              spacing: Style.space(2)
+
+              PlainText {
+                text: strings.t(modelData.titleKey)
+                color: Commons.Color.popups.text
+                font.pixelSize: Style.font.body
+                font.bold: true
+              }
+
+              PlainText {
+                width: parent.width
+                text: strings.t(modelData.descKey)
+                color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.6)
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+              }
             }
-            PlainText {
-              width: parent.width
-              text: strings.t("settings.dragToSnapDesc")
-              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.6)
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
+
+            ToggleSwitch {
+              anchors.verticalCenter: parent.verticalCenter
+              checked: root.settingChecked(modelData.key)
+              onToggled: if (root.snapService) root.snapService.setSetting(modelData.key, !root.settingChecked(modelData.key))
             }
-          }
-
-          ToggleSwitch {
-            anchors.verticalCenter: parent.verticalCenter
-            checked: root.snapService ? root.snapService.dragToSnapEnabled : true
-            onToggled: if (root.snapService) root.snapService.setSetting("dragToSnapEnabled", !root.snapService.dragToSnapEnabled)
-          }
-        }
-
-        // Snap Assist toggle
-        Row {
-          width: parent.width
-          spacing: Style.space(8)
-
-          Column {
-            width: parent.width - Style.space(52)
-            spacing: Style.space(2)
-
-            PlainText {
-              text: strings.t("settings.snapAssist")
-              color: Commons.Color.popups.text
-              font.pixelSize: Style.font.body
-              font.bold: true
-            }
-            PlainText {
-              width: parent.width
-              text: strings.t("settings.snapAssistDesc")
-              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.6)
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
-            }
-          }
-
-          ToggleSwitch {
-            anchors.verticalCenter: parent.verticalCenter
-            checked: root.snapService ? root.snapService.snapAssistEnabled : true
-            onToggled: if (root.snapService) root.snapService.setSetting("snapAssistEnabled", !root.snapService.snapAssistEnabled)
-          }
-        }
-
-        // Snap Bar toggle
-        Row {
-          width: parent.width
-          spacing: Style.space(8)
-
-          Column {
-            width: parent.width - Style.space(52)
-            spacing: Style.space(2)
-
-            PlainText {
-              text: strings.t("settings.snapBar")
-              color: Commons.Color.popups.text
-              font.pixelSize: Style.font.body
-              font.bold: true
-            }
-            PlainText {
-              width: parent.width
-              text: strings.t("settings.snapBarDesc")
-              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.6)
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
-            }
-          }
-
-          ToggleSwitch {
-            anchors.verticalCenter: parent.verticalCenter
-            checked: root.snapService ? root.snapService.snapBarEnabled : true
-            onToggled: if (root.snapService) root.snapService.setSetting("snapBarEnabled", !root.snapService.snapBarEnabled)
-          }
-        }
-
-        // Snap Groups toggle
-        Row {
-          width: parent.width
-          spacing: Style.space(8)
-
-          Column {
-            width: parent.width - Style.space(52)
-            spacing: Style.space(2)
-
-            PlainText {
-              text: strings.t("settings.snapGroups")
-              color: Commons.Color.popups.text
-              font.pixelSize: Style.font.body
-              font.bold: true
-            }
-            PlainText {
-              width: parent.width
-              text: strings.t("settings.snapGroupsDesc")
-              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.6)
-              font.pixelSize: Style.font.caption
-              wrapMode: Text.WordWrap
-            }
-          }
-
-          ToggleSwitch {
-            anchors.verticalCenter: parent.verticalCenter
-            checked: root.snapService ? root.snapService.snapGroupsEnabled : true
-            onToggled: if (root.snapService) root.snapService.setSetting("snapGroupsEnabled", !root.snapService.snapGroupsEnabled)
           }
         }
 

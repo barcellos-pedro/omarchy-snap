@@ -156,12 +156,16 @@ flowchart LR
     end
 
     subgraph Plugin["io.github.barcellos-pedro.snap (inside omarchy-shell)"]
-        SVC["Service.qml<br/>ShellIpc · Snap Groups · Pre-Snap State · Settings"]
-        LAY["Layouts.js<br/>Monitor Presets · Bar/Dock/Titlebar Insets"]
-        BR["HyprlandBridge.js<br/>Validated Atomic Lua Builder"]
+        SVC["Service.qml<br/>ShellIpc · Snapshots · Event & Watcher Lifecycle"]
+
+        subgraph Engines["Pure .pragma library Engines (Unit-Tested)"]
+            ST["SnapState.js<br/>Groups · Slots · Pre-Snap · Assist · Parsers"]
+            LAY["Layouts.js<br/>Monitor Presets · Bar/Dock/Titlebar Insets"]
+            BR["HyprlandBridge.js<br/>Validated Atomic Lua Builder"]
+        end
 
         subgraph UI["QML Views (sharing LayoutPreview.qml)"]
-            OV["SnapOverlay.qml<br/>Super+Z Flyout & Live Thumbnail Snap Assist"]
+            OV["SnapOverlay.qml<br/>FlyoutCard.qml · AssistZoneCard.qml"]
             DP["DragPreview.qml<br/>Translucent Drop-Zone Preview"]
             BW["BarWidget.qml<br/>Groups & Settings PopupCard"]
             SB["SnapBar.qml<br/>Top-Edge Hover Strip"]
@@ -181,6 +185,7 @@ flowchart LR
     BW <-->|"bar.shell.serviceFor()"| SVC
     SB --> SVC
 
+    SVC --> ST
     SVC --> LAY
     SVC --> BR
     BR -->|"atomic snap / restore / drag watcher"| HYPR
@@ -190,14 +195,17 @@ flowchart LR
 | File | Role |
 |---|---|
 | `manifest.json` | Declares `service`, `overlay`, and `bar-widget` entry points (`keepLoaded: true`) |
-| `Service.qml` | Long-lived state hub: `ShellIpc`, Snap Groups, pre-snap restore bounds, Hyprland event & drag-watcher lifecycle, and settings persistence |
+| `Service.qml` | Thin reactive service adapter: `ShellIpc`, atomic Hyprland snapshots, Socket2 event & drag-watcher lifecycle, settings I/O, and view `Loader`s |
+| `SnapState.js` | Pure domain state engine: immutable Snap Group / slot / pre-snap transitions, Snap Assist session planning, settings/gaps/drag-event parsers, and dock-inset math |
 | `Layouts.js` | Pure geometry math: monitor-adaptive presets, edge/corner hit-testing, HiDPI scale, rotation, `reserved` bar insets, `hyprbars` titlebar offset, and dock clearance |
 | `HyprlandBridge.js` | Strict address validation, text sanitization, atomic `hyprctl eval` Lua command generation, and runtime drag-watcher Lua builder |
-| `SnapOverlay.qml` | Fullscreen `OverlayWindow` powering both the `Super + Z` Snap Flyout and live-thumbnail (`ScreencopyView`) Snap Assist zone picker |
+| `SnapOverlay.qml` | Fullscreen `OverlayWindow` coordinator routing `mode: "flyout"` to `FlyoutCard.qml` and `mode: "assist"` to `AssistZoneCard.qml` |
+| `FlyoutCard.qml` | Centered `Super + Z` Snap Layouts preset grid and keyboard navigation |
+| `AssistZoneCard.qml` | Zone-anchored Snap Assist live-thumbnail (`ScreencopyView`) picker with icon fallback and 2D keyboard navigation |
 | `DragPreview.qml` | Click-through translucent `PanelWindow` showing the target drop zone while dragging a window near a monitor edge or corner |
 | `BarWidget.qml` | Bar button + `PopupCard` for managing Snap Groups and toggling settings |
 | `SnapBar.qml` | Top-center hover strip for quick mouse-driven layout picking |
-| `LayoutPreview.qml` | Reusable miniature layout renderer shared across Flyout, Snap Bar, and Group cards |
+| `LayoutPreview.qml` | Reusable miniature layout renderer shared across `FlyoutCard.qml`, `SnapBar.qml`, and `BarWidget.qml` |
 
 ---
 

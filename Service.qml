@@ -5,6 +5,7 @@ import Quickshell.Io
 import qs.Commons
 import "Layouts.js" as Layouts
 import "HyprlandBridge.js" as Bridge
+import "SnapState.js" as SnapState
 
 Item {
   id: root
@@ -12,6 +13,7 @@ Item {
   property var shell: null
   property var manifest: null
   property string omarchyPath: ""
+  readonly property string pluginId: (manifest && manifest.id) ? String(manifest.id) : "io.github.barcellos-pedro.snap"
 
   // Live Hyprland state snapshot (refreshed on demand)
   property var monitors: []
@@ -27,32 +29,17 @@ Item {
   property string focusedMonitorName: ""
 
   // User settings (persisted to ~/.local/state/omarchy/io.github.barcellos-pedro.snap.json)
-  property bool snapAssistEnabled: true
-  property bool snapBarEnabled: true
-  property bool snapGroupsEnabled: true
-  property bool dragToSnapEnabled: true
-  property string gapMode: "hyprland" // "hyprland" | "custom"
-  property int customGapPx: 10
+  property var _settings: SnapState.cloneSettings(null)
+  readonly property bool snapAssistEnabled: _settings.snapAssistEnabled
+  readonly property bool snapBarEnabled: _settings.snapBarEnabled
+  readonly property bool snapGroupsEnabled: _settings.snapGroupsEnabled
+  readonly property bool dragToSnapEnabled: _settings.dragToSnapEnabled
+  readonly property string gapMode: _settings.gapMode
+  readonly property int customGapPx: _settings.customGapPx
 
-  // Internal tracking maps
-  property var _preSnapState: ({})   // addr -> { floating, at, size, workspaceId }
-  property var _windowSlots: ({})    // addr -> { layoutId, zoneIndex, monitorName, workspaceId, groupId }
-  property var _allGroups: []        // all tracked layouts with >= 1 window
-  property int _groupSeq: 1
-
-  // Public Snap Groups list (2+ windows in a layout)
-  readonly property var snapGroups: {
-    if (!snapGroupsEnabled) return []
-    var out = []
-    for (var i = 0; i < _allGroups.length; i++) {
-      var g = _allGroups[i]
-      if (g && Array.isArray(g.slots) && g.slots.length >= 2) {
-        out.push(g)
-      }
-    }
-    return out
-  }
-
+  // Pure domain state container managed via SnapState.js
+  property var _state: SnapState.createState()
+  readonly property var snapGroups: SnapState.visibleGroups(_state, snapGroupsEnabled)
   readonly property int groupCount: snapGroups.length
 
   // Active Snap Assist session (consumed by SnapOverlay.qml)
@@ -67,6 +54,13 @@ Item {
   readonly property int _maxPendingCallbacks: 16
   property bool _snapshotTimedOut: false
   property bool _snapshotStreamDone: false
+  property bool _settingsStreamDone: false
+  property bool _initialWatcherSynced: false
+
+  readonly property var _bridgeHelpers: ({
+    normalizeAddress: Bridge.normalizeAddress,
+    sanitizeText: Bridge.sanitizeText
+  })
 
   readonly property string settingsPath: {
     var home = Quickshell.env("HOME") || ""
@@ -79,40 +73,34 @@ Item {
 
   // ------------------------------------------------------------ Settings I/O
 
+  function _syncInitialDragWatcher() {
+    if (root._initialWatcherSynced) return
+    if (root._settingsStreamDone && !loadSettingsProc.running) {
+      root._initialWatcherSynced = true
+      root.syncDragWatcher()
+    }
+  }
+
   Process {
     id: loadSettingsProc
     command: ["cat", root.settingsPath]
+    onExited: root._syncInitialDragWatcher()
     stdout: StdioCollector {
       onStreamFinished: {
-        var raw = String(this.text || "").trim()
-        if (!raw) return
-        try {
-          var parsed = JSON.parse(raw)
-          if (typeof parsed.snapAssistEnabled === "boolean") root.snapAssistEnabled = parsed.snapAssistEnabled
-          if (typeof parsed.snapBarEnabled === "boolean") root.snapBarEnabled = parsed.snapBarEnabled
-          if (typeof parsed.snapGroupsEnabled === "boolean") root.snapGroupsEnabled = parsed.snapGroupsEnabled
-          if (typeof parsed.dragToSnapEnabled === "boolean") root.dragToSnapEnabled = parsed.dragToSnapEnabled
-          if (parsed.gapMode === "hyprland" || parsed.gapMode === "custom") root.gapMode = parsed.gapMode
-          if (typeof parsed.customGapPx === "number" && isFinite(parsed.customGapPx)) {
-            root.customGapPx = Math.max(0, Math.min(64, Math.round(parsed.customGapPx)))
-          }
-          root.syncDragWatcher()
-        } catch (e) {
-          console.warn("io.github.barcellos-pedro.snap: failed to parse settings:", e)
+        var res = SnapState.parseSettings(this.text, root._settings)
+        if (!res.ok) {
+          console.warn("io.github.barcellos-pedro.snap: failed to parse settings:", res.error)
+        } else if (!res.empty) {
+          root._settings = res.settings
         }
+        root._settingsStreamDone = true
+        root._syncInitialDragWatcher()
       }
     }
   }
 
   function saveSettings() {
-    var payload = JSON.stringify({
-      snapAssistEnabled: root.snapAssistEnabled,
-      snapBarEnabled: root.snapBarEnabled,
-      snapGroupsEnabled: root.snapGroupsEnabled,
-      dragToSnapEnabled: root.dragToSnapEnabled,
-      gapMode: root.gapMode,
-      customGapPx: root.customGapPx
-    }, null, 2)
+    var payload = JSON.stringify(root._settings, null, 2)
     Quickshell.execDetached([
       "sh", "-c",
       "mkdir -p \"$(dirname \"$1\")\" && printf '%s\n' \"$2\" > \"$1\"",
@@ -121,18 +109,16 @@ Item {
   }
 
   function setSetting(key, value) {
-    if (key === "snapAssistEnabled") snapAssistEnabled = !!value
-    else if (key === "snapBarEnabled") snapBarEnabled = !!value
-    else if (key === "snapGroupsEnabled") snapGroupsEnabled = !!value
-    else if (key === "dragToSnapEnabled") {
-      dragToSnapEnabled = !!value
-      syncDragWatcher()
+    var res = SnapState.applySetting(root._settings, key, value)
+    if (!res.changed) return
+    root._settings = res.settings
+    if (key === "dragToSnapEnabled") {
+      root.syncDragWatcher()
     }
-    else if (key === "gapMode" && (value === "hyprland" || value === "custom")) gapMode = value
-    else if (key === "customGapPx") customGapPx = Math.max(0, Math.min(64, Math.round(Number(value) || 0)))
-    else return
     saveSettings()
   }
+
+  // -------------------------------------------------------- Drag-to-Edge IPC
 
   function syncDragWatcher() {
     if (root.dragToSnapEnabled) {
@@ -149,61 +135,50 @@ Item {
   }
 
   function handleDragEvent(payload) {
-    var raw = String(payload || "")
-    if (!raw || raw === "clear") {
+    var ev = SnapState.parseDragEvent(payload, Bridge.normalizeAddress)
+    if (!ev) return
+
+    if (ev.action === "clear") {
       root.dragPreview = null
       return
     }
-    var parts = raw.split(":")
-    var action = parts[0]
 
-    if (action === "preview" && parts.length >= 5) {
+    if (ev.action === "preview") {
       if (!root.dragToSnapEnabled) return
-      var pAddr = Bridge.normalizeAddress(parts[1])
-      var pMonName = parts[2]
-      var pLayoutId = parts[3]
-      var pZone = Number(parts[4])
-      if (!pAddr || !isFinite(pZone)) return
-
       var applyPreview = function() {
-        var mon = root.monitorByName(pMonName) || root.focusedMonitor()
+        var mon = root.monitorByName(ev.monitorName) || root.focusedMonitor()
         if (!mon) return
-        var layout = Layouts.resolveLayout(pLayoutId)
-        var client = root.clientByAddress(pAddr)
+        var layout = Layouts.resolveLayout(ev.layoutId)
+        var client = root.clientByAddress(ev.address)
         var rects = Layouts.computeZoneRects(mon, layout, root.effectiveGaps(client), root.dockInsetsForMonitor(mon))
-        if (pZone < 0 || pZone >= rects.length) return
+        if (ev.zoneIndex < 0 || ev.zoneIndex >= rects.length) return
         root.dragPreview = {
-          address: pAddr,
+          address: ev.address,
           monitorName: String(mon.name || ""),
           layoutId: layout.id,
-          zoneIndex: pZone,
-          zoneRect: rects[pZone]
+          zoneIndex: ev.zoneIndex,
+          zoneRect: rects[ev.zoneIndex]
         }
       }
 
-      if (root.monitors.length === 0 || !root.monitorByName(pMonName)) {
+      if (root.monitors.length === 0 || !root.monitorByName(ev.monitorName)) {
         root.refreshSnapshot(applyPreview)
       } else {
         applyPreview()
       }
-    } else if (action === "drop" && parts.length >= 5) {
+      return
+    }
+
+    if (ev.action === "drop") {
       root.dragPreview = null
       if (!root.dragToSnapEnabled) return
-      var dAddr = Bridge.normalizeAddress(parts[1])
-      var dMonName = parts[2]
-      var dLayoutId = parts[3]
-      var dZone = Number(parts[4])
-      if (!dAddr || !isFinite(dZone)) return
-      root.applyZone(dLayoutId, dZone, dAddr, true, dMonName)
-    } else if (action === "detached" && parts.length >= 2) {
+      root.applyZone(ev.layoutId, ev.zoneIndex, ev.address, true, ev.monitorName)
+      return
+    }
+
+    if (ev.action === "detached") {
       root.dragPreview = null
-      var detAddr = Bridge.normalizeAddress(parts[1])
-      if (detAddr && root._windowSlots[detAddr]) {
-        root.removeAddressFromGroups(detAddr)
-        var nextSlots = Object.assign({}, root._windowSlots)
-        delete nextSlots[detAddr]
-        root._windowSlots = nextSlots
-      }
+      root._state = SnapState.detachWindow(root._state, ev.address, { clearPreSnap: false }, Bridge.normalizeAddress)
     }
   }
 
@@ -217,35 +192,16 @@ Item {
     ]
     stdout: StdioCollector {
       onStreamFinished: {
-        try {
-          var data = JSON.parse(String(this.text || "{}"))
-          var parseGap = function(obj, fallback) {
-            if (!obj) return fallback
-            if (typeof obj.custom === "string" && obj.custom.length > 0) {
-              var parts = obj.custom.match(/\d+/g)
-              if (parts && parts.length > 0) return Number(parts[0])
-            }
-            if (typeof obj.int === "number" && isFinite(obj.int) && obj.int >= 0) return obj.int
-            return fallback
-          }
-          // Hyprland gaps_in is half-gap per window, so total between two tiled windows is gaps_in * 2
-          var gIn = parseGap(data.gapsIn, 5)
-          var gOut = parseGap(data.gapsOut, 10)
-          root.hyprGapsIn = Math.max(0, gIn * 2)
-          root.hyprGapsOut = Math.max(0, gOut)
-
-          var gapsReachable = !!(data.gapsIn && (typeof data.gapsIn.int === "number" || typeof data.gapsIn.custom === "string"))
-          if (data.tbEnabled && typeof data.tbEnabled.bool === "boolean") {
-            root.hyprTitlebarEnabled = data.tbEnabled.bool
-          } else if (gapsReachable) {
-            root.hyprTitlebarEnabled = false
-          }
-          if (data.tbHeight && typeof data.tbHeight.int === "number" && isFinite(data.tbHeight.int) && data.tbHeight.int >= 0) {
-            root.hyprTitlebarHeight = data.tbHeight.int
-          }
-        } catch (e) {
-          // Keep defaults
-        }
+        var parsed = SnapState.parseGapsResponse(this.text, {
+          hyprGapsIn: root.hyprGapsIn,
+          hyprGapsOut: root.hyprGapsOut,
+          hyprTitlebarEnabled: root.hyprTitlebarEnabled,
+          hyprTitlebarHeight: root.hyprTitlebarHeight
+        })
+        root.hyprGapsIn = parsed.hyprGapsIn
+        root.hyprGapsOut = parsed.hyprGapsOut
+        root.hyprTitlebarEnabled = parsed.hyprTitlebarEnabled
+        root.hyprTitlebarHeight = parsed.hyprTitlebarHeight
       }
     }
   }
@@ -254,35 +210,11 @@ Item {
     return root.hyprTitlebarEnabled && Layouts.clientHasTitlebar(client)
   }
 
-  function monitorHasDockLayer(monitorName) {
-    var monLayers = root.layers && root.layers[String(monitorName || "")]
-    if (!monLayers || !monLayers.levels) return false
-    for (var lvl in monLayers.levels) {
-      var list = monLayers.levels[lvl]
-      if (!Array.isArray(list)) continue
-      for (var i = 0; i < list.length; i++) {
-        if (list[i] && String(list[i].namespace || "") === "omarchy-dock") return true
-      }
-    }
-    return false
-  }
-
   function dockInsetsForMonitor(monitor) {
-    var insets = { left: 0, top: 0, right: 0, bottom: 0 }
-    if (!monitor) return insets
-    var vis = String((root.dockConfig && root.dockConfig.visibility) || "first-app").toLowerCase()
-    if (vis !== "always") return insets
-    if (!monitorHasDockLayer(monitor.name)) return insets
-
     // Matches DockWindow.qml: gap + slotSize (iconSize + iconInset * 2)
     var iconSize = Math.round(36 * Style.fontScale)
     var dockFootprint = Style.spacing.xs + iconSize + Style.spacing.md * 2
-    var pos = String((root.dockConfig && root.dockConfig.position) || "bottom").toLowerCase()
-    if (pos === "top") insets.top = dockFootprint
-    else if (pos === "left") insets.left = dockFootprint
-    else if (pos === "right") insets.right = dockFootprint
-    else insets.bottom = dockFootprint
-    return insets
+    return SnapState.computeDockInsets(monitor, root.layers, root.dockConfig, dockFootprint)
   }
 
   function effectiveGaps(client) {
@@ -421,139 +353,6 @@ Item {
 
   // ------------------------------------------------------- Core Snap Logic
 
-  function recordPreSnapIfNeeded(client) {
-    if (!client) return
-    var addr = Bridge.normalizeAddress(client.address)
-    if (!addr || _preSnapState[addr]) return
-    var next = Object.assign({}, _preSnapState)
-    next[addr] = {
-      floating: !!client.floating,
-      at: Array.isArray(client.at) ? [client.at[0], client.at[1]] : [0, 0],
-      size: Array.isArray(client.size) ? [client.size[0], client.size[1]] : [800, 600],
-      workspaceId: client.workspace ? Number(client.workspace.id) : root.activeWorkspaceId
-    }
-    _preSnapState = next
-  }
-
-  function removeAddressFromGroups(addr) {
-    var norm = Bridge.normalizeAddress(addr)
-    if (!norm) return
-    var changed = false
-    var nextGroups = []
-    for (var i = 0; i < _allGroups.length; i++) {
-      var g = _allGroups[i]
-      var kept = []
-      for (var j = 0; j < g.slots.length; j++) {
-        if (g.slots[j].address !== norm) kept.push(g.slots[j])
-        else changed = true
-      }
-      if (kept.length > 0) {
-        nextGroups.push({
-          id: g.id,
-          workspaceId: g.workspaceId,
-          monitorName: g.monitorName,
-          layoutId: g.layoutId,
-          slots: kept
-        })
-      } else {
-        changed = true
-      }
-    }
-    if (changed) _allGroups = nextGroups
-  }
-
-  function upsertGroupSlot(workspaceId, monitorName, layoutId, zoneIndex, client) {
-    var addr = Bridge.normalizeAddress(client.address)
-    if (!addr) return null
-
-    removeAddressFromGroups(addr)
-
-    var slotEntry = {
-      zoneIndex: zoneIndex,
-      address: addr,
-      title: Bridge.sanitizeText(client.title || client.class || "Window", 80),
-      className: Bridge.sanitizeText(client.class || client.initialClass || "", 48)
-    }
-
-    var nextGroups = _allGroups.slice()
-    var targetGroup = null
-    for (var i = 0; i < nextGroups.length; i++) {
-      var g = nextGroups[i]
-      if (g.workspaceId === workspaceId && g.monitorName === monitorName && g.layoutId === layoutId) {
-        targetGroup = g
-        break
-      }
-    }
-
-    if (targetGroup) {
-      var filtered = targetGroup.slots.filter(function(s) { return s.zoneIndex !== zoneIndex })
-      filtered.push(slotEntry)
-      filtered.sort(function(a, b) { return a.zoneIndex - b.zoneIndex })
-      targetGroup = {
-        id: targetGroup.id,
-        workspaceId: targetGroup.workspaceId,
-        monitorName: targetGroup.monitorName,
-        layoutId: targetGroup.layoutId,
-        slots: filtered
-      }
-      for (var k = 0; k < nextGroups.length; k++) {
-        if (nextGroups[k].id === targetGroup.id) nextGroups[k] = targetGroup
-      }
-    } else {
-      targetGroup = {
-        id: "grp-" + (_groupSeq++),
-        workspaceId: workspaceId,
-        monitorName: monitorName,
-        layoutId: layoutId,
-        slots: [slotEntry]
-      }
-      nextGroups.push(targetGroup)
-    }
-
-    _allGroups = nextGroups
-
-    var nextSlots = Object.assign({}, _windowSlots)
-    nextSlots[addr] = {
-      layoutId: layoutId,
-      zoneIndex: zoneIndex,
-      monitorName: monitorName,
-      workspaceId: workspaceId,
-      groupId: targetGroup.id
-    }
-    _windowSlots = nextSlots
-    return targetGroup
-  }
-
-  function eligibleAssistCandidates(placedAddresses, workspaceId) {
-    var placed = ({})
-    for (var i = 0; i < placedAddresses.length; i++) placed[placedAddresses[i]] = true
-
-    var out = []
-    for (var j = 0; j < clients.length; j++) {
-      var c = clients[j]
-      if (!c || !c.mapped || c.hidden) continue
-      var addr = Bridge.normalizeAddress(c.address)
-      if (!addr || placed[addr]) continue
-      var wsId = c.workspace ? Number(c.workspace.id) : -1
-      if (wsId < 1) continue // Skip special workspaces (scratchpad/qconsole)
-      out.push({
-        address: addr,
-        title: Bridge.sanitizeText(c.title || c.class || "Window", 80),
-        className: Bridge.sanitizeText(c.class || c.initialClass || "", 48),
-        workspaceId: wsId,
-        sameWorkspace: wsId === workspaceId,
-        focusHistoryID: typeof c.focusHistoryID === "number" ? c.focusHistoryID : 999
-      })
-    }
-
-    // Prefer windows on the same workspace, ordered by most recently focused.
-    out.sort(function(a, b) {
-      if (a.sameWorkspace !== b.sameWorkspace) return a.sameWorkspace ? -1 : 1
-      return a.focusHistoryID - b.focusHistoryID
-    })
-    return out
-  }
-
   function applyZone(layoutId, zoneIndex, targetAddress, allowAssist, targetMonitorName) {
     var zi = Number(zoneIndex)
     var wantAssist = allowAssist !== false
@@ -573,7 +372,7 @@ Item {
       var rect = rects[zi]
       var wsId = mon.activeWorkspace ? Number(mon.activeWorkspace.id) : root.activeWorkspaceId
 
-      root.recordPreSnapIfNeeded(client)
+      root._state = SnapState.recordPreSnap(root._state, client, root.activeWorkspaceId, Bridge.normalizeAddress)
       var lua = Bridge.buildSnapLua(addr, rect, {
         workspaceId: wsId,
         raise: true,
@@ -581,59 +380,32 @@ Item {
       })
       root.execLua(lua)
 
-      if (layout.id === "full") {
-        var nextSlots = Object.assign({}, root._windowSlots)
-        nextSlots[addr] = {
-          layoutId: "full",
-          zoneIndex: 0,
-          monitorName: String(mon.name || ""),
-          workspaceId: wsId,
-          groupId: ""
-        }
-        root._windowSlots = nextSlots
-        root.clearAssist()
-        if (root.shell) root.shell.hide("io.github.barcellos-pedro.snap")
-        return
-      }
+      var snapped = SnapState.snapWindowToZone(root._state, {
+        workspaceId: wsId,
+        monitorName: String(mon.name || ""),
+        layoutId: layout.id,
+        zoneIndex: zi,
+        client: client
+      }, root._bridgeHelpers)
+      root._state = snapped.state
 
-      var group = root.upsertGroupSlot(wsId, String(mon.name || ""), layout.id, zi, client)
-
-      // Check whether Snap Assist should open in the next unoccupied zone
-      if (wantAssist && root.snapAssistEnabled && group && layout.zones.length > 1) {
-        var occupied = ({})
-        var placedAddrs = []
-        for (var i = 0; i < group.slots.length; i++) {
-          occupied[group.slots[i].zoneIndex] = true
-          placedAddrs.push(group.slots[i].address)
-        }
-        var nextZone = -1
-        for (var z = 0; z < layout.zones.length; z++) {
-          if (!occupied[z]) { nextZone = z; break }
-        }
-        if (nextZone >= 0) {
-          var candidates = root.eligibleAssistCandidates(placedAddrs, wsId)
-          if (candidates.length > 0) {
-            Hyprland.refreshToplevels()
-            root.assistSession = {
-              layoutId: layout.id,
-              monitorName: String(mon.name || ""),
-              workspaceId: wsId,
-              zoneIndex: nextZone,
-              totalZones: layout.zones.length,
-              zoneRect: rects[nextZone],
-              candidates: candidates
-            }
-            root.assistSessionChangedSignal()
-            if (root.shell) {
-              root.shell.summon("io.github.barcellos-pedro.snap", JSON.stringify({ mode: "assist" }))
-            }
-            return
+      if (wantAssist && root.snapAssistEnabled && snapped.group) {
+        var session = SnapState.buildAssistSession(
+          snapped.group, layout, rects, root.clients, wsId, root._bridgeHelpers
+        )
+        if (session) {
+          Hyprland.refreshToplevels()
+          root.assistSession = session
+          root.assistSessionChangedSignal()
+          if (root.shell) {
+            root.shell.summon(root.pluginId, JSON.stringify({ mode: "assist" }))
           }
+          return
         }
       }
 
       root.clearAssist()
-      if (root.shell) root.shell.hide("io.github.barcellos-pedro.snap")
+      if (root.shell) root.shell.hide(root.pluginId)
     })
   }
 
@@ -642,7 +414,7 @@ Item {
       if (!root.activeWindow || !root.activeWindow.address) return
       var addr = Bridge.normalizeAddress(root.activeWindow.address)
       if (!addr) return
-      var currentSlot = root._windowSlots[addr] || null
+      var currentSlot = root._state.windowSlots[addr] || null
       var decision = Layouts.nextDirectionalTarget(currentSlot, direction)
       if (!decision) return
       if (decision.action === "unsnap") {
@@ -657,19 +429,11 @@ Item {
     refreshSnapshot(function() {
       var addr = Bridge.normalizeAddress(targetAddress || (root.activeWindow ? root.activeWindow.address : ""))
       if (!addr) return
-      var saved = root._preSnapState[addr] || null
+      var saved = root._state.preSnapState[addr] || null
       var lua = Bridge.buildRestoreLua(addr, saved)
       root.execLua(lua)
 
-      var nextPre = Object.assign({}, root._preSnapState)
-      delete nextPre[addr]
-      root._preSnapState = nextPre
-
-      var nextSlots = Object.assign({}, root._windowSlots)
-      delete nextSlots[addr]
-      root._windowSlots = nextSlots
-
-      root.removeAddressFromGroups(addr)
+      root._state = SnapState.detachWindow(root._state, addr, { clearPreSnap: true }, Bridge.normalizeAddress)
       root.clearAssist()
     })
   }
@@ -684,23 +448,15 @@ Item {
   function dismissOverlay() {
     root.clearAssist()
     root.dragPreview = null
-    if (root.shell && root.shell.isPluginOpen("io.github.barcellos-pedro.snap")) {
-      root.shell.hide("io.github.barcellos-pedro.snap")
+    if (root.shell && root.shell.isPluginOpen(root.pluginId)) {
+      root.shell.hide(root.pluginId)
     }
   }
 
   // ------------------------------------------------------- Snap Group Actions
 
-  function groupById(groupId) {
-    var id = String(groupId || "")
-    for (var i = 0; i < _allGroups.length; i++) {
-      if (_allGroups[i].id === id) return _allGroups[i]
-    }
-    return null
-  }
-
   function restoreGroup(groupId) {
-    var group = groupById(groupId)
+    var group = SnapState.groupById(root._state, groupId)
     if (!group) return
     refreshSnapshot(function() {
       var mon = root.monitorByName(group.monitorName) || root.focusedMonitor()
@@ -724,31 +480,19 @@ Item {
   }
 
   function tileGroup(groupId) {
-    var group = groupById(groupId)
-    if (!group) return
+    var res = SnapState.clearGroupWindows(root._state, groupId)
+    if (res.addresses.length === 0) return
+    root._state = res.state
     var lines = []
-    var nextPre = Object.assign({}, _preSnapState)
-    var nextSlots = Object.assign({}, _windowSlots)
-    for (var i = 0; i < group.slots.length; i++) {
-      var addr = group.slots[i].address
-      var lua = Bridge.buildRestoreLua(addr, { floating: false })
+    for (var i = 0; i < res.addresses.length; i++) {
+      var lua = Bridge.buildRestoreLua(res.addresses[i], { floating: false })
       if (lua) lines.push(lua)
-      delete nextPre[addr]
-      delete nextSlots[addr]
     }
-    _preSnapState = nextPre
-    _windowSlots = nextSlots
-    ungroup(groupId)
     if (lines.length > 0) execLua(lines.join("; "))
   }
 
   function ungroup(groupId) {
-    var id = String(groupId || "")
-    var next = []
-    for (var i = 0; i < _allGroups.length; i++) {
-      if (_allGroups[i].id !== id) next.push(_allGroups[i])
-    }
-    _allGroups = next
+    root._state = SnapState.ungroup(root._state, groupId)
   }
 
   // ------------------------------------------------ Hyprland Socket2 Events
@@ -761,32 +505,12 @@ Item {
       var data = String(event.data || "")
 
       if (name === "closewindow") {
-        var addr = Bridge.normalizeAddress(data)
-        if (!addr) return
-        root.removeAddressFromGroups(addr)
-        if (root._preSnapState[addr]) {
-          var nextPre = Object.assign({}, root._preSnapState)
-          delete nextPre[addr]
-          root._preSnapState = nextPre
-        }
-        if (root._windowSlots[addr]) {
-          var nextSlots = Object.assign({}, root._windowSlots)
-          delete nextSlots[addr]
-          root._windowSlots = nextSlots
-        }
+        root._state = SnapState.detachWindow(root._state, data, { clearPreSnap: true }, Bridge.normalizeAddress)
       } else if (name === "movewindowv2") {
         // format: WINDOWADDRESS,WORKSPACEID,WORKSPACENAME
         var parts = data.split(",")
         if (parts.length >= 2) {
-          var movedAddr = Bridge.normalizeAddress(parts[0])
-          var targetWs = Number(parts[1])
-          var slot = movedAddr ? root._windowSlots[movedAddr] : null
-          if (slot && isFinite(targetWs) && slot.workspaceId !== targetWs) {
-            root.removeAddressFromGroups(movedAddr)
-            var updatedSlots = Object.assign({}, root._windowSlots)
-            delete updatedSlots[movedAddr]
-            root._windowSlots = updatedSlots
-          }
+          root._state = SnapState.handleWindowMoved(root._state, parts[0], Number(parts[1]), Bridge.normalizeAddress)
         }
       } else if (name === "workspacev2") {
         // format: WORKSPACEID,WORKSPACENAME
@@ -837,7 +561,7 @@ Item {
 
     function openFlyout(): void {
       root.clearAssist()
-      if (root.shell) root.shell.toggle("io.github.barcellos-pedro.snap", JSON.stringify({ mode: "flyout" }))
+      if (root.shell) root.shell.toggle(root.pluginId, JSON.stringify({ mode: "flyout" }))
     }
   }
 
@@ -865,7 +589,6 @@ Item {
     loadSettingsProc.running = true
     gapsProc.running = true
     refreshSnapshot(null)
-    syncDragWatcher()
   }
 
   Component.onDestruction: {

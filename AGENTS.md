@@ -13,14 +13,18 @@ Omarchy Snap runs inside Omarchy's single long-lived `omarchy-shell` (Quickshell
 | Path | Role |
 |---|---|
 | `manifest.json` | Plugin metadata (`schemaVersion: 1`, reverse-DNS `id`, `kinds`, `entryPoints`, `barWidget` config) |
-| `Service.qml` | Long-lived state hub: `ShellIpc`, Snap Groups, pre-snap restore bounds (`_preSnapState`), slot tracking (`_windowSlots`), Hyprland Socket2 (`Hyprland.rawEvent`) listeners (including `custom>>omarchy_snap_drag:...`), runtime Lua drag-watcher lifecycle, atomic Hyprland snapshots, settings I/O, and `SnapBar.qml` / `DragPreview.qml` `Loader`s |
+| `Service.qml` | Thin reactive state/I/O adapter: `ShellIpc`, Hyprland Socket2 (`Hyprland.rawEvent`) listeners (including `custom>>omarchy_snap_drag:...`), runtime Lua drag-watcher lifecycle, atomic Hyprland snapshots, settings I/O, and `SnapBar.qml` / `DragPreview.qml` `Loader`s; delegates domain state transitions and parsers to `SnapState.js` |
+| `SnapState.js` | Pure `.pragma library` domain state engine: immutable Snap Group / window slot / pre-snap state transitions, Snap Assist candidate filtering & session planning, settings/gaps/drag-event parsers, and dock-inset math |
 | `Layouts.js` | Pure `.pragma library` geometry engine: standard & ultrawide presets, HiDPI/rotation/inset usable area math, pixel-accurate zone rectangles, edge/corner hit-testing (`edgeZoneTarget`), and directional snapping state machine |
 | `HyprlandBridge.js` | Pure `.pragma library` Lua builder: strict address validation, text sanitization, atomic `hyprctl eval` snippet generation (`buildSnapLua`, `buildRestoreLua`, `buildRaiseGroupLua`), and runtime drag-watcher install/uninstall builders (`buildInstallDragWatcherLua`, `buildUninstallDragWatcherLua`) |
-| `SnapOverlay.qml` | Fullscreen `OverlayWindow` powering both the `Super + Z` Snap Layouts flyout (`mode: "flyout"`) and live-thumbnail (`ScreencopyView` via `Hyprland.toplevels`) Snap Assist zone picker (`mode: "assist"`) |
+| `SnapOverlay.qml` | Fullscreen `OverlayWindow` coordinator routing `mode: "flyout"` to `FlyoutCard.qml` and `mode: "assist"` to `AssistZoneCard.qml` |
+| `FlyoutCard.qml` | Centered `Super + Z` Snap Layouts preset grid and keyboard navigation |
+| `AssistZoneCard.qml` | Zone-anchored Snap Assist live-thumbnail (`ScreencopyView` via `Hyprland.toplevels`) picker with icon fallback and 2D keyboard navigation |
+| `tests/` | Node.js (`node:test`) unit test suite for `.pragma library` modules (`SnapState.js`, `Layouts.js`, `HyprlandBridge.js`) |
 | `DragPreview.qml` | Click-through translucent `PanelWindow` (`WlrLayer.Top`, `WlrKeyboardFocus.None`, `mask: Region {}`) loaded dynamically by `Service.qml` when `dragToSnapEnabled` is `true` |
 | `BarWidget.qml` | Bar button + `PopupCard` for managing active Snap Groups and toggling plugin settings |
 | `SnapBar.qml` | Top-center hover strip (`PanelWindow`) loaded dynamically by `Service.qml` when `snapBarEnabled` is `true` |
-| `LayoutPreview.qml` | Reusable miniature layout thumbnail shared by `SnapOverlay.qml`, `SnapBar.qml`, and `BarWidget.qml` |
+| `LayoutPreview.qml` | Reusable miniature layout thumbnail shared by `FlyoutCard.qml`, `SnapBar.qml`, and `BarWidget.qml` |
 | `PlainText.qml` | `Text` wrapper enforcing `textFormat: Text.PlainText` and `Style.font.family` |
 | `i18n/en.json` | English translation catalog loaded via `Translations` |
 | `preview.jpg`, `assets/` | Marketplace preview image and README screenshots |
@@ -71,11 +75,11 @@ omarchy-shell shell rescanPlugins && omarchy plugin list --json
 
 ### Reloading During Development
 
-- Standard reload after editing QML/JS:
+- Standard reload after editing `.qml` files:
   ```bash
   omarchy-shell shell reloadPlugins
   ```
-- **Stale QML type cache**: After fixing a syntax or compile error in a sibling `.qml` file (e.g., `LayoutPreview.qml` or `PlainText.qml`), `reloadPlugins` may continue serving a cached error. Flush Qt's QML cache with:
+- **`.pragma library` JS edits & stale QML type cache**: Qt caches `.pragma library` JS modules (`SnapState.js`, `Layouts.js`, `HyprlandBridge.js`) in memory across `reloadPlugins`, and may also keep serving a cached compile error after fixing a sibling `.qml` file (e.g., `FlyoutCard.qml`, `AssistZoneCard.qml`, `LayoutPreview.qml`, or `PlainText.qml`). Always restart the shell to flush the cache after editing `.js` files or fixing QML type errors:
   ```bash
   omarchy-restart-shell
   ```
@@ -84,10 +88,21 @@ omarchy-shell shell rescanPlugins && omarchy plugin list --json
 
 ## Testing Instructions
 
-### Pure JS Logic (`Layouts.js`, `HyprlandBridge.js`)
+### Pure JS Logic (`SnapState.js`, `Layouts.js`, `HyprlandBridge.js`)
 
-Both JS files use `.pragma library` and have zero `Qt`/`Quickshell` dependencies. When changing layout math, directional transitions, or Lua generation, verify them in isolation (e.g., stripping the `.pragma library` line in a quick `node` script in `/tmp` — never commit temp files to the repo):
+All three JS files use `.pragma library` and have zero `Qt`/`Quickshell` dependencies. Run the committed Node.js unit test suite after any change:
 
+```bash
+node --test tests/*.test.mjs
+```
+
+- **`SnapState.js` invariants**:
+  - `parseSettings` / `applySetting`: safely parses persisted JSON, clamps `customGapPx` to `[0, 64]`, and rejects unknown keys/modes.
+  - `parseGapsResponse`: doubles `general:gaps_in`, parses `custom` or `int` values, and detects `plugin:hyprbars:enabled` / `bar_height`.
+  - `parseDragEvent`: validates `clear`, `preview`, `drop`, and `detached` payloads and rejects malformed addresses.
+  - `computeDockInsets`: applies dock clearance only when `visibility === "always"` and an `omarchy-dock` layer is present on that monitor.
+  - `snapWindowToZone`, `detachWindow`, `handleWindowMoved`, `ungroup`, `clearGroupWindows`: maintain immutable consistency across `groups`, `windowSlots`, and `preSnapState` (snapping to `"full"` removes the window from prior groups, replacing an occupied zone clears the displaced window's slot, and `ungroup` clears dangling `groupId` pointers while preserving `layoutId`/`zoneIndex`).
+  - `buildAssistSession` / `eligibleAssistCandidates`: excludes unmapped, hidden, placed, and special-workspace (`id < 1`) windows, prioritizing same-workspace windows by `focusHistoryID`.
 - **`Layouts.js` invariants**:
   - `usableArea(monitor, extraInsets)`: `Math.floor(width / scale)` × `Math.floor(height / scale)`, swaps width/height when `transform % 2 === 1`, subtracts `monitor.reserved` (`[left, top, right, bottom]` or object) and `extraInsets`.
   - `isUltrawide(monitor)`: aspect ratio `>= 2.0` enables `ULTRAWIDE_EXTRA_LAYOUTS`.
@@ -128,8 +143,8 @@ Manual checklist for UI or geometry changes:
 ## Code Style & QML/JS Guidelines
 
 - **Formatting**: 2-space indentation, no semicolons, concise comments explaining *why* (geometry math, Qt quirks, IPC formats).
-- **ES5-compatible JS in `.pragma library` files**: Stick to `var`, standard `function` declarations, and basic array/object helpers in `Layouts.js` and `HyprlandBridge.js` for maximum Qt QML JS engine compatibility.
-- **Immutable updates for QML reactivity**: Never mutate `property var` maps or arrays in place (`_preSnapState`, `_windowSlots`, `_allGroups`). Clone with `Object.assign({}, ...)` or `.slice()` and reassign so QML bindings re-evaluate.
+- **ES5-compatible JS in `.pragma library` files**: Stick to `var`, standard `function` declarations, and basic array/object helpers in `SnapState.js`, `Layouts.js`, and `HyprlandBridge.js` for maximum Qt QML JS engine compatibility.
+- **Immutable updates for QML reactivity**: Never mutate `property var` maps or arrays in place (`_state`, `_settings`). Always return new objects/arrays from `SnapState.js` (via `Object.assign({}, ...)` or `.slice()`) and reassign so QML bindings re-evaluate.
 - **Omarchy theme & motion tokens**:
   - Use `Commons.Color.*` (e.g., `Commons.Color.menu.*`, `Commons.Color.popups.*`) instead of hardcoded colors.
   - Use `Style.space(...)`, `Style.font.*`, `Style.cornerRadius`, and `Style.duration(...)` / `Style.easeOut` so the plugin honors live theme switches, scaling, and `omarchy toggle animations`.
@@ -140,7 +155,7 @@ Manual checklist for UI or geometry changes:
   - **No `FINAL` property shadowing**: Never declare `property var z`, `state`, `visible`, `width`, or `opacity` on an `Item`/`Rectangle` (`Item.z` is `FINAL` in Qt 6 and breaks type loading).
   - **Vertical bar support**: In `BarWidget.qml`, always size against `root.vertical` and `root.barSize`, and keep button text glyph-only when `root.vertical` is `true` (required for warning-free Marketplace validation).
   - **Hyprland `gaps_in` semantics**: `hyprctl -j getoption general:gaps_in` reports the half-gap per window, so total interior gap between adjacent windows is `gIn * 2`.
-  - **Dock & titlebar offsets**: `omarchy-dock` uses `exclusiveZone: 0` (excluded from `monitor.reserved`), so clearance is computed in `Service.qml` (`Style.spacing.xs + Math.round(36 * Style.fontScale) + Style.spacing.md * 2`) when `dock.visibility === "always"` and `omarchy-dock` is present in `hyprctl -j layers`. Floating windows tagged `omarchy-titlebar*` offset by `plugin:hyprbars:bar_height` (queried dynamically in `Service.qml`, default `30px`) unless excluded by Omarchy's `hyprbars:no_bar` rules (`Layouts.clientHasTitlebar`: Chromium-based browsers, `pip`, `WebcamOverlay-*`, and `Hermes HUD`).
+  - **Dock & titlebar offsets**: `omarchy-dock` uses `exclusiveZone: 0` (excluded from `monitor.reserved`), so `Service.qml` computes the dock footprint (`Style.spacing.xs + Math.round(36 * Style.fontScale) + Style.spacing.md * 2`) and delegates inset resolution to `SnapState.computeDockInsets` when `dock.visibility === "always"` and `omarchy-dock` is present in `hyprctl -j layers`. Floating windows tagged `omarchy-titlebar*` offset by `plugin:hyprbars:bar_height` (queried dynamically in `Service.qml`, default `30px`) unless excluded by Omarchy's `hyprbars:no_bar` rules (`Layouts.clientHasTitlebar`: Chromium-based browsers, `pip`, `WebcamOverlay-*`, and `Hermes HUD`).
   - **Bounded `snapshotProc` & callbacks**: Keep `snapshotProc` wrapped in `timeout -k 1 3 sh -c ...` (process-group deadline alongside the `snapshotTimeout` QML `Timer`), keep `shell.json` reads bounded (`[ -f "$cfg" ]`, `timeout -k 1 1 head -c 65537`, 64 KiB cap under `LC_ALL=C`), and keep `_pendingCallbacks` as a flat, capped array (never nested closures).
 
 ---
