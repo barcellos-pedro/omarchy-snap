@@ -681,6 +681,14 @@ Item {
     }
   }
 
+  function dismissOverlay() {
+    root.clearAssist()
+    root.dragPreview = null
+    if (root.shell && root.shell.isPluginOpen("io.github.barcellos-pedro.snap")) {
+      root.shell.hide("io.github.barcellos-pedro.snap")
+    }
+  }
+
   // ------------------------------------------------------- Snap Group Actions
 
   function groupById(groupId) {
@@ -785,6 +793,9 @@ Item {
         var wsParts = data.split(",")
         var wsNum = Number(wsParts[0])
         if (isFinite(wsNum) && wsNum > 0) root.activeWorkspaceId = wsNum
+        root.dismissOverlay()
+      } else if (name === "activespecial" || name === "activespecialv2") {
+        root.dismissOverlay()
       } else if (name === "focusedmon") {
         var monParts = data.split(",")
         if (monParts.length >= 1) root.focusedMonitorName = monParts[0]
