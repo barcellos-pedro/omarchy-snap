@@ -149,6 +149,27 @@ function layoutById(layoutId) {
   return STANDARD_LAYOUTS[0]
 }
 
+// Mirrors Omarchy's hyprbars:no_bar rules in /usr/share/omarchy/default/hypr/workspace-modes.lua.
+// Anchored to the full class name so Chromium web apps (chrome-<host>_<path>-<profile>) still keep
+// their titlebar offset.
+var NO_TITLEBAR_CLASS_RE = /^((google-)?[cC]hrom(e|ium)|[bB]rave-(browser|origin)|[mM]icrosoft-edge|Vivaldi-stable|helium|WebcamOverlay-(small|medium|large))$/
+
+function clientHasTitlebar(client) {
+  if (!client || !Array.isArray(client.tags)) return false
+  var hasTag = false
+  for (var i = 0; i < client.tags.length; i++) {
+    var tag = String(client.tags[i] || "")
+    if (tag === "pip" || tag === "pip*") return false
+    if (tag.indexOf("omarchy-titlebar") === 0) hasTag = true
+  }
+  if (!hasTag) return false
+
+  var cls = String(client.class || client.initialClass || "")
+  if (cls && NO_TITLEBAR_CLASS_RE.test(cls)) return false
+  if (cls === "Hermes" && String(client.title || "") === "Hermes HUD") return false
+  return true
+}
+
 // Compute pixel-accurate zone rectangles in Hyprland logical monitor coordinates.
 // Outer edges get `gapsOut`, interior shared edges get `gapsIn` split evenly
 // (half on each side) so adjacent windows align without double gaps or 1px seams.

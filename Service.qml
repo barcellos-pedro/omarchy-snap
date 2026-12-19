@@ -21,6 +21,8 @@ Item {
   property var dockConfig: ({ position: "bottom", visibility: "hidden" })
   property int hyprGapsIn: 10
   property int hyprGapsOut: 10
+  property bool hyprTitlebarEnabled: true
+  property int hyprTitlebarHeight: 30
   property int activeWorkspaceId: 1
   property string focusedMonitorName: ""
 
@@ -211,7 +213,7 @@ Item {
     id: gapsProc
     command: [
       "sh", "-c",
-      "printf '{\"gapsIn\":%s,\"gapsOut\":%s}' \"$(hyprctl -j getoption general:gaps_in 2>/dev/null || echo '{}')\" \"$(hyprctl -j getoption general:gaps_out 2>/dev/null || echo '{}')\""
+      "printf '{\"gapsIn\":%s,\"gapsOut\":%s,\"tbEnabled\":%s,\"tbHeight\":%s}' \"$(hyprctl -j getoption general:gaps_in 2>/dev/null || echo '{}')\" \"$(hyprctl -j getoption general:gaps_out 2>/dev/null || echo '{}')\" \"$(hyprctl -j getoption plugin:hyprbars:enabled 2>/dev/null || echo '{}')\" \"$(hyprctl -j getoption plugin:hyprbars:bar_height 2>/dev/null || echo '{}')\""
     ]
     stdout: StdioCollector {
       onStreamFinished: {
@@ -231,6 +233,16 @@ Item {
           var gOut = parseGap(data.gapsOut, 10)
           root.hyprGapsIn = Math.max(0, gIn * 2)
           root.hyprGapsOut = Math.max(0, gOut)
+
+          var gapsReachable = !!(data.gapsIn && (typeof data.gapsIn.int === "number" || typeof data.gapsIn.custom === "string"))
+          if (data.tbEnabled && typeof data.tbEnabled.bool === "boolean") {
+            root.hyprTitlebarEnabled = data.tbEnabled.bool
+          } else if (gapsReachable) {
+            root.hyprTitlebarEnabled = false
+          }
+          if (data.tbHeight && typeof data.tbHeight.int === "number" && isFinite(data.tbHeight.int) && data.tbHeight.int >= 0) {
+            root.hyprTitlebarHeight = data.tbHeight.int
+          }
         } catch (e) {
           // Keep defaults
         }
@@ -239,11 +251,7 @@ Item {
   }
 
   function clientHasTitlebar(client) {
-    if (!client || !Array.isArray(client.tags)) return false
-    for (var i = 0; i < client.tags.length; i++) {
-      if (String(client.tags[i] || "").indexOf("omarchy-titlebar") === 0) return true
-    }
-    return false
+    return root.hyprTitlebarEnabled && Layouts.clientHasTitlebar(client)
   }
 
   function monitorHasDockLayer(monitorName) {
@@ -278,8 +286,8 @@ Item {
   }
 
   function effectiveGaps(client) {
-    // Omarchy floating workspaces attach a 30px hyprbars titlebar above window.y
-    var tb = clientHasTitlebar(client) ? 30 : 0
+    // Omarchy floating windows with hyprbars render a titlebar above window.y
+    var tb = clientHasTitlebar(client) ? root.hyprTitlebarHeight : 0
     if (root.gapMode === "custom") {
       return { gapsIn: root.customGapPx, gapsOut: root.customGapPx, titlebarHeight: tb }
     }
